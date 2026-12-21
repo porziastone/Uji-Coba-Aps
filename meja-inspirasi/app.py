@@ -79,6 +79,7 @@ if ONLINE:
 # Catatan kejadian & kesalahan: data/log.txt (maks 1 MB x 3 berkas), supaya masalah bisa dilacak.
 log = logging.getLogger("meja")
 log.setLevel(logging.INFO)
+log.propagate = False  # jangan dicetak dua kali lewat logger bawaan
 _lh = logging.handlers.RotatingFileHandler(os.path.join(DATA, "log.txt"), maxBytes=1_000_000, backupCount=3,
                                            encoding="utf-8")
 _lh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
@@ -955,4 +956,8 @@ if __name__ == "__main__":
         app.run(host=HOST, port=PORT, debug=False, threaded=True)
     else:
         # channel_timeout panjang: kirim ke Instagram & membuat suara AI bisa 1-4 menit
-        serve(app, host=HOST, port=PORT, threads=8, channel_timeout=600, ident="MejaInspirasi")
+        # Online: header X-Forwarded-* dari nginx/hosting jangan dibuang (bawaan waitress), supaya ProxyFix
+        # tahu IP asli pengunjung. Tanpa ini semua login tercatat dari 127.0.0.1 dan kunci 5x-salah
+        # berlaku untuk semua orang sekaligus.
+        serve(app, host=HOST, port=PORT, threads=8, channel_timeout=600, ident="MejaInspirasi",
+              clear_untrusted_proxy_headers=not ONLINE)
