@@ -197,15 +197,13 @@ def terbitkan(pid):
             if not ig:
                 hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
             else:
-                tmp_id = None
+                tmp_id, jpg = None, None
                 try:
                     jpg = siapkan_untuk_ig(path)
                     # IG butuh alamat foto online: titipkan dulu sebagai foto tersembunyi di Page.
                     with open(jpg, "rb") as fh:
                         tmp_id = meta("POST", f"{page}/photos", data={"published": "false", "access_token": tok},
                                       files={"source": fh})["id"]
-                    if jpg != path:
-                        os.remove(jpg)
                     src = meta("GET", tmp_id, params={"fields": "images", "access_token": tok})["images"][0]["source"]
                     wadah = meta("POST", f"{ig}/media",
                                  data={"image_url": src, "caption": p["cap_ig"] or p["cap_fb"], "access_token": tok})["id"]
@@ -222,6 +220,11 @@ def terbitkan(pid):
                 except GagalMeta as e:
                     hasil.append(f"Instagram gagal: {e}")
                 finally:
+                    if jpg and jpg != path:  # JPG sementara selalu dihapus, berhasil atau gagal
+                        try:
+                            os.remove(jpg)
+                        except OSError:
+                            pass
                     if tmp_id:
                         try:
                             meta("DELETE", tmp_id, params={"access_token": tok})
@@ -391,10 +394,15 @@ def jadwal():
 def aksi_jadwal(pid, aksi):
     d = db()
     if aksi == "kirim":
-        d.execute("update posting set status='mengirim' where id=? and status in ('terjadwal','gagal','sebagian')", (pid,))
-        d.commit()
-        st, pesan = terbitkan(pid)
-        flash(pesan, "ok" if st == "terkirim" else "b")
+        with _kunci:  # sama dengan penjadwal: hanya satu yang boleh mengambil posting ini
+            n = d.execute("update posting set status='mengirim' where id=? and status in ('terjadwal','gagal','sebagian')",
+                          (pid,)).rowcount
+            d.commit()
+        if n:
+            st, pesan = terbitkan(pid)
+            flash(pesan, "ok" if st == "terkirim" else "b")
+        else:
+            flash("Posting ini sedang dikirim atau sudah terkirim. Tunggu sebentar lalu muat ulang halaman.", "w")
     elif aksi == "batal":
         d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (pid,))
         d.commit()
