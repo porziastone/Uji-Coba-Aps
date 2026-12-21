@@ -172,6 +172,7 @@ def siapkan_db(b):
         f"""create table if not exists video(id {idk}, usulan_id integer, naskah text, foto text, vo text,
           musik text, status text, progres {nyata}, pesan text, file text, biaya {nyata}, dibuat text)""",
     ]
+    tambahan = ["alter table posting add column alt text"]  # kolom baru untuk database lama
     if PAKAI_PG:
         k = _ambil_kolam().getconn()
         try:
@@ -179,6 +180,8 @@ def siapkan_db(b):
             k.execute(f'set search_path to "{skema(b)}"')
             for s in perintah + ["create table if not exists pengaturan(kunci text primary key, isi text)"]:
                 k.execute(s)
+            for s in tambahan:
+                k.execute(s.replace("add column", "add column if not exists"))
         finally:
             _ambil_kolam().putconn(k)
     else:
@@ -186,6 +189,11 @@ def siapkan_db(b):
         c.execute("pragma journal_mode=wal")  # baca & tulis bisa bersamaan (halaman, penjadwal, perakit video)
         for s in perintah:
             c.execute(s)
+        for s in tambahan:
+            try:
+                c.execute(s)
+            except sqlite3.OperationalError:  # kolom sudah ada
+                pass
         c.commit()
         c.close()
 

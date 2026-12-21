@@ -313,11 +313,21 @@ def terbitkan(pid):
     else:
         # yang sudah terkirim sebelumnya tidak dikirim dua kali
         ok += int(bool(p["ke_fb"] and fb_id)) + int(bool(p["ke_ig"] and ig_id))
+        alt = (p["alt"] if "alt" in p.keys() else "") or ""
         if p["ke_fb"] and not fb_id:
             try:
-                with open(path, "rb") as fh:
-                    j = meta("POST", f"{page}/photos", data={"caption": p["cap_fb"], "access_token": tok},
-                             files={"source": fh})
+                isi = {"caption": p["cap_fb"], "access_token": tok}
+                if alt:
+                    isi["alt_text_custom"] = alt
+                try:
+                    with open(path, "rb") as fh:
+                        j = meta("POST", f"{page}/photos", data=isi, files={"source": fh})
+                except GagalMeta:
+                    if not isi.pop("alt_text_custom", None):
+                        raise
+                    with open(path, "rb") as fh:  # alt text ditolak: kirim tanpa alt text
+                        j = meta("POST", f"{page}/photos", data=isi, files={"source": fh})
+                    hasil.append("Facebook: alt text tidak diterima, foto dikirim tanpa alt text.")
                 fb_id = j.get("post_id") or j.get("id")
                 hasil.append("Facebook: terkirim ✓")
                 ok += 1
@@ -335,8 +345,16 @@ def terbitkan(pid):
                         tmp_id = meta("POST", f"{page}/photos", data={"published": "false", "access_token": tok},
                                       files={"source": fh})["id"]
                     src = meta("GET", tmp_id, params={"fields": "images", "access_token": tok})["images"][0]["source"]
-                    wadah = meta("POST", f"{ig}/media",
-                                 data={"image_url": src, "caption": p["cap_ig"] or p["cap_fb"], "access_token": tok})["id"]
+                    isi = {"image_url": src, "caption": p["cap_ig"] or p["cap_fb"], "access_token": tok}
+                    if alt:
+                        isi["alt_text"] = alt
+                    try:
+                        wadah = meta("POST", f"{ig}/media", data=isi)["id"]
+                    except GagalMeta:
+                        if not isi.pop("alt_text", None):
+                            raise
+                        wadah = meta("POST", f"{ig}/media", data=isi)["id"]  # alt text ditolak: tanpa alt text
+                        hasil.append("Instagram: alt text tidak diterima, foto dikirim tanpa alt text.")
                     for _ in range(20):
                         st = meta("GET", wadah, params={"fields": "status_code", "access_token": tok}).get("status_code")
                         if st == "FINISHED":
@@ -488,6 +506,7 @@ def posting_baru():
             fid = int(fm["foto_id"])
         ke_fb, ke_ig = int("fb" in fm), int("ig" in fm)
         cap_fb, cap_ig = fm.get("cap_fb", "").strip(), fm.get("cap_ig", "").strip()
+        alt = " ".join(fm.get("alt", "").split())[:1000]
         salah = []
         if not fid:
             salah.append("Pilih atau upload satu foto.")
@@ -507,9 +526,9 @@ def posting_baru():
                 flash(s, "b")
             fotos = d.execute("select * from foto order by id desc").fetchall()
             return render_template("posting.html", fotos=fotos, f=fm, hal="posting")
-        cur = d.execute("insert into posting(foto_id,cap_fb,cap_ig,ke_fb,ke_ig,jadwal,status,dibuat) "
-                        "values(?,?,?,?,?,?,?,?)",
-                        (fid, cap_fb, cap_ig, ke_fb, ke_ig, jadwal,
+        cur = d.execute("insert into posting(foto_id,cap_fb,cap_ig,alt,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?,?)",
+                        (fid, cap_fb, cap_ig, alt, ke_fb, ke_ig, jadwal,
                          "mengirim" if fm.get("kapan") == "sekarang" else "terjadwal", sekarang()))
         d.commit()
         if fm.get("kapan") == "sekarang":
