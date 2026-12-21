@@ -1,121 +1,112 @@
 #!/usr/bin/env bash
-# Pasang (atau pasang ulang) Meja Inspirasi di VPS Ubuntu/Debian. Jalankan sebagai root:
-#   curl -fsSL https://raw.githubusercontent.com/porziastone/Uji-Coba-Aps/main/vps/pasang.sh | bash
-# atau dari dalam folder repo:  bash vps/pasang.sh
+# Pasang Meja Inspirasi di VPS yang sudah memakai nginx + certbot (tanpa Docker).
+#   sudo DOMAIN=meja.jcdigital.co.id bash pasang.sh
 #
-# Pilihan (variabel lingkungan, semuanya opsional):
-#   DOMAIN=meja.domainanda.com       alamat sendiri (default: <ip>.sslip.io)
-#   MEJA_BRANDS=sanubari,porzia      daftar brand
-#   MEJA_PASSWORD_SANUBARI=...       kata sandi; bila kosong dibuatkan acak
+# Susunan di server:
+#   /opt/meja-inspirasi/kode   salinan repo GitHub
+#   /opt/meja-inspirasi/venv   Python khusus aplikasi ini
+#   /opt/meja-inspirasi/data   database, foto, video per brand
+#   /opt/meja-inspirasi/.env   kata sandi & pengaturan (chmod 600)
+#   /opt/meja-inspirasi/cadangan  cadangan harian (14 hari)
+#   + layanan systemd meja-inspirasi (127.0.0.1:8100), situs nginx DOMAIN, cron /etc/cron.d/meja-inspirasi
+# Tidak mengubah folder, situs, atau paket milik aplikasi lain: hanya membuat berkas baru di atas.
+#
+# Pilihan: MEJA_BRANDS (default sanubari,porzia), MEJA_PASSWORD_<BRAND> (bila kosong dibuat acak).
 # Aman dijalankan berulang: .env, data, dan sertifikat yang sudah ada tidak ditimpa.
 set -euo pipefail
 
 REPO=https://github.com/porziastone/Uji-Coba-Aps.git
-DIR=/opt/meja
-DATA=/srv/meja/data
+AKAR=/opt/meja-inspirasi
+PENGGUNA=ubuntu
+PORT_APP=8100
 BRANDS=${MEJA_BRANDS:-sanubari,porzia}
+DOMAIN=${DOMAIN:?isi DOMAIN, mis. DOMAIN=meja.jcdigital.co.id}
 
 langkah() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 gagal() { printf '\n\033[1;31mGAGAL: %s\033[0m\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || gagal "jalankan dengan sudo."
 
-[ "$(id -u)" = 0 ] || gagal "jalankan sebagai root (ketik: sudo -i, lalu ulangi)."
-. /etc/os-release
-case "${ID:-}" in ubuntu|debian) ;; *) gagal "skrip ini untuk Ubuntu/Debian (terdeteksi: ${PRETTY_NAME:-?})." ;; esac
-
-langkah "Memasang alat dasar"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq git curl ca-certificates openssl >/dev/null
-
-if ! command -v docker >/dev/null 2>&1; then
-  langkah "Memasang Docker"
-  curl -fsSL https://get.docker.com | sh >/dev/null
+langkah "Memeriksa prasyarat"
+command -v nginx >/dev/null || gagal "nginx tidak ada."
+command -v certbot >/dev/null || gagal "certbot tidak ada."
+if ss -ltnH "sport = :$PORT_APP" | grep -q . && ! systemctl is-active -q meja-inspirasi; then
+  gagal "port $PORT_APP sudah dipakai program lain."
 fi
-docker compose version >/dev/null 2>&1 || gagal "Docker Compose tidak tersedia."
-systemctl enable --now docker >/dev/null 2>&1 || true
-
-# Memori kecil (< 2 GB) dan belum ada swap: tambah swap 2 GB supaya merakit video tidak kehabisan memori
-RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-if [ "$RAM_MB" -lt 2000 ] && ! swapon --noheadings | grep -q .; then
-  langkah "Menambah swap 2 GB (RAM ${RAM_MB} MB)"
-  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
-  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+IP_SERVER=$(curl -4 -fsS --max-time 10 https://api.ipify.org || true)
+IP_DNS=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}')
+[ -n "$IP_DNS" ] || gagal "DNS $DOMAIN belum ada. Tambahkan record A $DOMAIN -> $IP_SERVER, tunggu beberapa menit, ulangi."
+[ -z "$IP_SERVER" ] || [ "$IP_DNS" = "$IP_SERVER" ] || gagal "DNS $DOMAIN menunjuk ke $IP_DNS, bukan server ini ($IP_SERVER)."
+# pasang paket hanya bila belum ada (paket yang sudah ada tidak di-upgrade, supaya aplikasi lain aman)
+KURANG=""
+for p in git python3-venv fonts-dejavu-core; do dpkg -s "$p" >/dev/null 2>&1 || KURANG="$KURANG $p"; done
+if [ -n "$KURANG" ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get install -y -qq --no-upgrade $KURANG >/dev/null
 fi
 
-langkah "Mengambil kode aplikasi"
-SINI=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)
-if [ -n "$SINI" ] && [ -f "$SINI/docker-compose.yml" ]; then
-  # dijalankan dari salinan kode yang sudah ada di server: pakai apa adanya (tanpa git pull)
-  if [ "$(dirname "$SINI")" != "$DIR" ]; then mkdir -p "$DIR" && cp -a "$(dirname "$SINI")/." "$DIR/"; fi
-elif [ -d "$DIR/.git" ]; then
-  git -C "$DIR" pull --ff-only
-elif [ ! -f "$DIR/vps/docker-compose.yml" ]; then
-  git clone --depth 1 "$REPO" "$DIR"
+langkah "Kode aplikasi -> $AKAR/kode"
+install -d -o $PENGGUNA -g $PENGGUNA "$AKAR" "$AKAR/data"
+install -d -m 700 "$AKAR/cadangan"
+if [ -d "$AKAR/kode/.git" ]; then
+  sudo -u $PENGGUNA git -C "$AKAR/kode" pull --ff-only
+else
+  sudo -u $PENGGUNA git clone --depth 1 "$REPO" "$AKAR/kode"
 fi
-cd "$DIR/vps"
 
-langkah "Memeriksa port 80 dan 443"
-for p in 80 443; do
-  pemakai=$(ss -ltnpH "sport = :$p" 2>/dev/null | grep -v docker-proxy || true)
-  [ -z "$pemakai" ] || gagal "port $p sudah dipakai program lain (mis. nginx/apache/panel hosting):
-$pemakai
-Hentikan program itu dulu, atau hubungi Claude."
-done
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-  ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ufw allow 443/udp >/dev/null
-fi
+langkah "Python -> $AKAR/venv"
+[ -x "$AKAR/venv/bin/python" ] || sudo -u $PENGGUNA python3 -m venv "$AKAR/venv"
+sudo -u $PENGGUNA -H "$AKAR/venv/bin/pip" install -q --upgrade pip
+sudo -u $PENGGUNA -H "$AKAR/venv/bin/pip" install -q -r "$AKAR/kode/meja-inspirasi/requirements.txt"
 
 BARU=0
-if [ ! -f .env ]; then
-  langkah "Membuat pengaturan rahasia (.env)"
-  IP=$(curl -4 -fsS --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')
-  DOMAIN=${DOMAIN:-$(echo "$IP" | tr . -).sslip.io}
+if [ ! -f "$AKAR/.env" ]; then
+  langkah "Pengaturan rahasia -> $AKAR/.env"
   {
-    echo "# Rahasia Meja Inspirasi. Hanya ada di server ini, jangan dibagikan."
-    echo "DOMAIN=$DOMAIN"
+    echo "# Rahasia Meja Inspirasi. Jangan dibagikan; tidak ada di GitHub."
     echo "MEJA_BRANDS=$BRANDS"
     for b in ${BRANDS//,/ }; do
       v="MEJA_PASSWORD_${b^^}"
       echo "$v=${!v:-$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-20)}"
     done
-  } > .env
-  chmod 600 .env
+    echo "MEJA_HOST=127.0.0.1"
+    echo "PORT=$PORT_APP"
+    echo "MEJA_DATA=$AKAR/data"
+    echo "TZ=Asia/Jakarta"
+  } > "$AKAR/.env"
+  chown $PENGGUNA:$PENGGUNA "$AKAR/.env"
+  chmod 600 "$AKAR/.env"
   BARU=1
 fi
-DOMAIN=$(grep '^DOMAIN=' .env | cut -d= -f2)
 
-langkah "Membangun dan menyalakan aplikasi (pertama kali bisa 3-5 menit)"
-mkdir -p "$DATA"
-docker compose up -d --build --remove-orphans
+langkah "Layanan systemd meja-inspirasi"
+install -m 644 "$AKAR/kode/vps/meja-inspirasi.service" /etc/systemd/system/meja-inspirasi.service
+systemctl daemon-reload
+systemctl enable -q meja-inspirasi
+systemctl restart meja-inspirasi
+for i in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT_APP/sehat" 2>/dev/null && break; sleep 1; done
+curl -fsS -o /dev/null "http://127.0.0.1:$PORT_APP/sehat" || gagal "aplikasi tidak menyala. Lihat: journalctl -u meja-inspirasi -n 50"
 
-langkah "Memasang cadangan harian"
-cat > /etc/cron.daily/meja-cadangan <<CRON
-#!/bin/sh
-# Cadangan harian Meja Inspirasi: database (salinan aman) + foto/suara/musik/video. Disimpan 14 hari.
-set -e
-cd $DIR/vps && docker compose exec -T app python cadangan.py >/dev/null
-mkdir -p /var/backups/meja
-tar -czf /var/backups/meja/meja-\$(date +%F).tar.gz --exclude=sementara -C /srv/meja data
-find /var/backups/meja -name 'meja-*.tar.gz' -mtime +13 -delete
-CRON
-chmod 755 /etc/cron.daily/meja-cadangan
-
-langkah "Menunggu aplikasi & sertifikat HTTPS siap"
-for i in $(seq 1 60); do
-  if curl -fsS --max-time 5 "https://$DOMAIN/sehat" >/dev/null 2>&1; then OK=1; break; fi
-  sleep 5
-done
-[ "${OK:-0}" = 1 ] || gagal "aplikasi belum bisa dibuka di https://$DOMAIN setelah 5 menit.
-Lihat log: cd $DIR/vps && docker compose logs --tail 50"
-
-printf '\n\033[1;32mSELESAI. Meja Inspirasi berjalan di: https://%s\033[0m\n' "$DOMAIN"
-if [ "$BARU" = 1 ]; then
-  echo
-  echo "Akun login (SIMPAN SEKARANG, misalnya di password manager):"
-  for b in ${BRANDS//,/ }; do
-    printf '  %-10s  %s\n' "$b" "$(grep "^MEJA_PASSWORD_${b^^}=" .env | cut -d= -f2)"
-  done
-  echo "Kata sandi juga tersimpan di $DIR/vps/.env (hanya bisa dibaca root)."
+langkah "Situs nginx $DOMAIN"
+SITUS=/etc/nginx/sites-available/$DOMAIN
+if [ ! -f "$SITUS" ]; then   # jangan timpa situs yang sudah diberi HTTPS oleh certbot
+  sed "s/__DOMAIN__/$DOMAIN/g" "$AKAR/kode/vps/nginx.conf" > "$SITUS"
 fi
-echo
-echo "Perbarui setelah ada perubahan di GitHub:  bash $DIR/vps/perbarui.sh"
+ln -sf "$SITUS" "/etc/nginx/sites-enabled/$DOMAIN"
+nginx -t -q || gagal "konfigurasi nginx tidak valid (situs lain tidak diubah). Periksa $SITUS."
+systemctl reload nginx
+
+langkah "Sertifikat HTTPS (certbot)"
+certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --redirect --keep-until-expiring -q
+nginx -t -q && systemctl reload nginx
+
+langkah "Cadangan harian (01.30) -> $AKAR/cadangan"
+echo "30 1 * * * root $AKAR/kode/vps/cadangan.sh >> $AKAR/cadangan/cadangan.log 2>&1" > /etc/cron.d/meja-inspirasi
+chmod 644 /etc/cron.d/meja-inspirasi
+
+curl -fsS -o /dev/null "https://$DOMAIN/sehat" || gagal "https://$DOMAIN belum bisa dibuka dari server ini."
+printf '\n\033[1;32mSELESAI: https://%s\033[0m\n' "$DOMAIN"
+if [ "$BARU" = 1 ]; then
+  echo "Akun login (simpan di password manager):"
+  for b in ${BRANDS//,/ }; do printf '  %-10s %s\n' "$b" "$(grep "^MEJA_PASSWORD_${b^^}=" "$AKAR/.env" | cut -d= -f2)"; done
+fi
+echo "Perbarui versi:  sudo bash $AKAR/kode/vps/perbarui.sh"

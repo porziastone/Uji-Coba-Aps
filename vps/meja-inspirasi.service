@@ -1,0 +1,26 @@
+# Layanan Meja Inspirasi di VPS. Dipasang oleh pasang.sh ke /etc/systemd/system/meja-inspirasi.service
+[Unit]
+Description=Meja Inspirasi (dashboard konten AI Sanubari & Porzia)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/meja-inspirasi/kode/meja-inspirasi
+# .env: MEJA_BRANDS, MEJA_PASSWORD_<BRAND>, MEJA_HOST, PORT, MEJA_DATA, TZ
+EnvironmentFile=/opt/meja-inspirasi/.env
+Environment=PYTHONUNBUFFERED=1
+# memori gambar video langsung dikembalikan ke sistem
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=131072
+ExecStart=/opt/meja-inspirasi/venv/bin/python app.py --tanpa-browser
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
