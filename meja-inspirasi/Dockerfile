@@ -1,4 +1,4 @@
-# Meja Inspirasi versi online. Satu layanan = satu brand (atur MEJA_BRAND). Panduan: DEPLOY.md
+# Meja Inspirasi versi online: satu layanan untuk semua brand (MEJA_BRANDS). Panduan: DEPLOY.md
 FROM python:3.12-slim
 
 # upgrade: tambalan keamanan terbaru untuk sistem dasar image.
@@ -8,10 +8,13 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-dejavu-core tzdata \
  && rm -rf /var/lib/apt/lists/*
 
-# MEJA_DATA: disk permanen (database, foto, video, kunci FB & AI), dipasang hosting di /app/data
+# MEJA_DATA: folder lokal. Dengan Supabase hanya salinan sementara; di VPS bisa jadi disk permanen.
+# MALLOC_*: memori gambar video langsung dikembalikan ke sistem, supaya tidak menumpuk di server 512 MB.
 ENV TZ=Asia/Jakarta \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=131072 \
     MEJA_DATA=/app/data
 
 WORKDIR /app

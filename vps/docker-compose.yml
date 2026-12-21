@@ -1,0 +1,35 @@
+# Meja Inspirasi di VPS: aplikasi + Caddy (HTTPS otomatis). Dipasang oleh pasang.sh; panduan: README.md
+services:
+  app:
+    build: ../meja-inspirasi
+    restart: unless-stopped
+    env_file: .env          # MEJA_BRANDS, MEJA_PASSWORD_<BRAND> (hanya ada di server, tidak di GitHub)
+    environment:
+      PORT: "10000"
+      MEJA_DATA: /app/data
+    volumes:
+      - /srv/meja/data:/app/data     # database, foto, video, koneksi FB/IG, kunci AI
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:10000/sehat')"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    env_file: .env          # DOMAIN
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data    # sertifikat HTTPS
+      - caddy_config:/config
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  caddy_data:
+  caddy_config:

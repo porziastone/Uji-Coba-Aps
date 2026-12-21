@@ -3,8 +3,8 @@
 Dua cara menjalankan:
 - Laptop: klik dua kali "Jalankan Meja Inspirasi.bat". Hanya bisa dibuka dari laptop itu (http://127.0.0.1:8000),
   tanpa login.
-- Online (server/Render): isi variabel lingkungan MEJA_USER dan MEJA_PASSWORD -> wajib login.
-  Lihat DEPLOY.md.
+- Online (Render + Supabase): isi MEJA_BRANDS dan MEJA_PASSWORD_<BRAND> -> satu layanan untuk semua brand,
+  setiap brand login dengan akunnya sendiri. Lihat DEPLOY.md.
 """
 import datetime as dt
 import hmac
@@ -12,9 +12,7 @@ import json
 import logging
 import logging.handlers
 import os
-import secrets
-import shutil
-import sqlite3
+import re
 import sys
 import threading
 import time
@@ -23,7 +21,7 @@ import webbrowser
 from urllib.parse import urlsplit
 
 import requests
-from flask import (Flask, flash, g, redirect, render_template, request,
+from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -33,51 +31,50 @@ except ImportError:  # Pillow opsional
     Image = None
 
 import ai
+import toko
 import video as perakit
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-# Satu aplikasi untuk beberapa brand: "python app.py --brand porzia" (atau MEJA_BRAND=porzia) memakai data-porzia
-_BR = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--brand"),
-           os.environ.get("MEJA_BRAND", "")).strip().lower()
-# Mode online: ada akun login. Tanpa MEJA_PASSWORD aplikasi tetap mode laptop seperti biasa.
-AKUN = os.environ.get("MEJA_USER", "").strip()
-SANDI = os.environ.get("MEJA_PASSWORD", "")
-ONLINE = bool(SANDI)
-if ONLINE and (not AKUN or len(SANDI) < 10):
-    sys.exit("MEJA_USER wajib diisi dan MEJA_PASSWORD minimal 10 karakter.")
-# Di server, data disimpan di disk permanen (mis. /data) lewat MEJA_DATA
+# Laptop: satu brand per jendela. "python app.py --brand porzia" memakai folder data-porzia.
+_BR = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--brand"), "").strip().lower()
+# Online: satu layanan untuk semua brand di MEJA_BRANDS (mis. "sanubari,porzia").
+# Setiap brand punya akun sendiri: nama akun = nama brand, kata sandi di MEJA_PASSWORD_<BRAND>.
+BRANDS = [b.strip().lower() for b in os.environ.get("MEJA_BRANDS", "").split(",") if b.strip()]
+SANDI = {b: os.environ.get(f"MEJA_PASSWORD_{b.upper()}", "") for b in BRANDS}
+ONLINE = bool(BRANDS)
+if ONLINE:
+    for b, s in SANDI.items():
+        if not re.fullmatch(r"[a-z0-9_]{1,30}", b):
+            sys.exit(f"Nama brand '{b}' di MEJA_BRANDS hanya boleh huruf kecil, angka, dan garis bawah.")
+        if len(s) < 10:
+            sys.exit(f"MEJA_PASSWORD_{b.upper()} wajib diisi, minimal 10 karakter.")
+else:
+    BRANDS = [_BR or "utama"]
+# Folder data lokal. Online dengan Supabase Storage: hanya salinan sementara.
 DATA = os.environ.get("MEJA_DATA") or os.path.join(BASE, f"data-{_BR}" if _BR else "data")
-FOTO = os.path.join(DATA, "foto")
-TMP = os.path.join(DATA, "sementara")
-SUARA = os.path.join(DATA, "suara")      # rekaman suara (VO)
-MUSIK = os.path.join(DATA, "musik")      # musik latar bebas royalti
-VIDEO = os.path.join(DATA, "video")      # hasil video
-for d in (DATA, FOTO, TMP, SUARA, MUSIK, VIDEO):
+os.makedirs(DATA, exist_ok=True)
+
+
+def akar_brand(b):
+    """Folder data lokal satu brand. Laptop: folder data seperti biasa. Online: satu subfolder per brand."""
+    d = os.path.join(DATA, b) if ONLINE else DATA
     os.makedirs(d, exist_ok=True)
-CFG = os.path.join(DATA, "koneksi.json")
-AICFG = os.path.join(DATA, "ai.json")
-BRAND = os.path.join(DATA, "brand.json")
-DB = os.path.join(DATA, "meja.db")
+    return d
+
+
+toko.mulai(akar_brand)
 GRAPH = "https://graph.facebook.com/v23.0"
 PORT = int(os.environ.get("PORT", 8000))
-# Strategi bawaan brand (mis. data-porzia/brand.json di repo) disalin ke disk server saat pertama jalan
-_brand_repo = os.path.join(BASE, f"data-{_BR}", "brand.json")
-if _BR and not os.path.exists(BRAND) and os.path.exists(_brand_repo):
-    shutil.copy(_brand_repo, BRAND)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
-_sk = os.path.join(DATA, ".kunci")
-if not os.path.exists(_sk):
-    with open(_sk, "w") as f:
-        f.write(secrets.token_hex(32))
-app.secret_key = open(_sk).read().strip()
+app.secret_key = toko.rahasia_bersama(os.path.join(DATA, ".kunci"))
 if ONLINE:
     # di belakang proxy HTTPS (Render/nginx): pakai alamat & protokol asli pengunjung
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.config.update(SESSION_COOKIE_SECURE=os.environ.get("MEJA_HTTP") != "1", SESSION_COOKIE_HTTPONLY=True,
                       SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=dt.timedelta(days=30),
-                      SESSION_COOKIE_NAME=f"meja_{_BR or 'utama'}")
+                      SESSION_COOKIE_NAME="meja")
 
 # Catatan kejadian & kesalahan: data/log.txt (maks 1 MB x 3 berkas), supaya masalah bisa dilacak.
 log = logging.getLogger("meja")
@@ -97,7 +94,7 @@ if ONLINE:  # di server, catatan juga tampil di panel log hosting
 # Laptop: hanya bisa dibuka dari laptop itu sendiri. Online: wajib login.
 # Keduanya: situs lain tidak boleh mengirim formulir ke sini (mis. memposting atau memutus koneksi diam-diam).
 _HOST_OK = ("127.0.0.1", "localhost")
-_BEBAS = {"masuk", "keluar", "sehat"}  # halaman yang boleh dibuka tanpa login
+_BEBAS = {"masuk", "keluar", "sehat", "cron"}  # halaman yang boleh dibuka tanpa login
 _gagal = {}  # alamat IP -> waktu-waktu salah sandi (kunci sementara setelah 5x salah)
 _gagal_kunci = threading.Lock()
 
@@ -108,6 +105,7 @@ def _nama_host(h):
 
 @app.before_request
 def jaga_asal():
+    toko.lepas()
     host = _nama_host(request.host)
     if not ONLINE and host not in _HOST_OK:
         log.warning("Ditolak: host %s", request.host)
@@ -117,15 +115,25 @@ def jaga_asal():
         if asal and (urlsplit(asal).hostname or "").lower() != host:
             log.warning("Ditolak: formulir dari %s ke %s", asal, request.path)
             return "Permintaan dari situs lain ditolak.", 403
-    if ONLINE and not session.get("masuk") and request.endpoint not in _BEBAS:
+    if not ONLINE:
+        toko.pakai(BRANDS[0])
+        return
+    b = session.get("brand")
+    if b in BRANDS:
+        toko.pakai(b)  # semua data halaman ini milik brand yang login
+    elif request.endpoint not in _BEBAS:
         if request.endpoint == "video_status":
             return {"masuk": False}, 401
         return redirect(url_for("masuk", lanjut=request.full_path.rstrip("?") if request.method == "GET" else None))
 
 
-def _sandi_benar(akun, sandi):
-    return (hmac.compare_digest(akun.strip().lower().encode(), AKUN.lower().encode())
-            & hmac.compare_digest(sandi.encode(), SANDI.encode()))
+def _cek_akun(akun, sandi):
+    """Brand yang cocok dengan akun & sandi, atau None. Selalu membandingkan semua akun (waktu tetap)."""
+    akun, cocok = akun.strip().lower(), None
+    for b in BRANDS:
+        if hmac.compare_digest(akun.encode(), b.encode()) & hmac.compare_digest(sandi.encode(), SANDI[b].encode()):
+            cocok = b
+    return cocok
 
 
 @app.route("/masuk", methods=["GET", "POST"])
@@ -141,23 +149,23 @@ def masuk():
         with _gagal_kunci:
             daftar = [t for t in _gagal.get(ip, []) if kini - t < 900]
             _gagal[ip] = daftar
+        b = None if len(daftar) >= 5 else _cek_akun(request.form.get("akun", ""), request.form.get("sandi", ""))
         if len(daftar) >= 5:
             salah = "Terlalu banyak percobaan salah. Coba lagi 15 menit lagi."
-        elif _sandi_benar(request.form.get("akun", ""), request.form.get("sandi", "")):
+        elif b:
             with _gagal_kunci:
                 _gagal.pop(ip, None)
             session.clear()
             session.permanent = True
-            session["masuk"] = AKUN
-            log.info("Login berhasil dari %s", ip)
+            session["brand"] = b
+            log.info("Login %s berhasil dari %s", b, ip)
             return redirect(lanjut)
         else:
             with _gagal_kunci:
                 _gagal.setdefault(ip, []).append(kini)
             log.warning("Login gagal dari %s", ip)
             salah = "Nama akun atau kata sandi salah."
-    return render_template("masuk.html", salah=salah, lanjut=lanjut,
-                           nama_brand=baca_brand().get("nama") or "Meja Inspirasi"), (401 if salah else 200)
+    return render_template("masuk.html", salah=salah, lanjut=lanjut), (401 if salah else 200)
 
 
 @app.post("/keluar")
@@ -172,22 +180,35 @@ def sehat():
     return {"ok": True}
 
 
+@app.route("/cron/<kunci>")
+def cron(kunci):
+    """Dipanggil layanan cron gratis (mis. cron-job.org) tiap 5 menit: membangunkan server gratis yang tertidur
+    dan langsung mengirim posting yang jadwalnya tiba. Alamat rahasianya diatur lewat MEJA_CRON."""
+    rahasia = os.environ.get("MEJA_CRON", "")
+    if not rahasia or not hmac.compare_digest(kunci.encode(), rahasia.encode()):
+        abort(404)
+    threading.Thread(target=jalankan_jadwal, daemon=True).start()  # cepat menjawab; pengiriman di belakang
+    return {"ok": True}
+
+
 @app.errorhandler(413)
 def terlalu_besar(_):
     flash("Berkas terlalu besar (maksimal 60 MB sekali upload).", "b")
     return redirect(request.referrer or url_for("ringkasan"))
 
 
+@app.errorhandler(toko.GagalSimpan)
+def gagal_simpan(e):
+    log.error("Penyimpanan: %s", e)
+    flash(str(e), "b")
+    return redirect(request.referrer or url_for("ringkasan"))
+
+
 # ---------------------------------------------------------------- data
-def sambung_db():
-    # timeout: tunggu bila penjadwal/perakit sedang menulis, daripada langsung error "database is locked"
-    return sqlite3.connect(DB, timeout=30)
-
-
 def db():
+    """Database brand yang sedang login (laptop: brand jendela ini)."""
     if "db" not in g:
-        g.db = sambung_db()
-        g.db.row_factory = sqlite3.Row
+        g.db = toko.Db()
     return g.db
 
 
@@ -198,51 +219,29 @@ def _tutup(_):
         c.close()
 
 
-def siapkan_db():
-    c = sambung_db()
-    c.execute("pragma journal_mode=wal")  # baca & tulis bisa bersamaan (halaman, penjadwal, perakit video)
-    c.executescript("""
-    create table if not exists foto(id integer primary key, file text, judul text, dibuat text);
-    create table if not exists posting(id integer primary key, foto_id integer, cap_fb text, cap_ig text,
-      ke_fb integer, ke_ig integer, jadwal text, status text, hasil text, fb_id text, ig_id text, dibuat text);
-    create table if not exists riset(id integer primary key, tanggal text, arahan text, teks text, biaya real, dibuat text);
-    create table if not exists usulan(id integer primary key, riset_id integer, tanggal text, data text,
-      status text, catatan text, biaya real, dibuat text);
-    create table if not exists video(id integer primary key, usulan_id integer, naskah text, foto text, vo text,
-      musik text, status text, progres real, pesan text, file text, biaya real, dibuat text);
-    """)
-    c.commit()
-    c.close()
-
-
-def _baca(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-def _tulis(path, isi):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(isi, f, indent=1, ensure_ascii=False)
-
-
 def baca_cfg():
-    return _baca(CFG)
+    return toko.baca("koneksi")
 
 
 def simpan_cfg(c):
-    _tulis(CFG, c)
+    toko.tulis("koneksi", c)
 
 
 def baca_brand():
-    return {**ai.BRAND_AWAL, **_baca(BRAND)}
+    # urutan: bawaan aplikasi < bawaan brand di repo (mis. data-porzia/brand.json) < isian menu Strategi
+    awal = {}
+    if ONLINE:
+        try:
+            with open(os.path.join(BASE, f"data-{toko.brand()}", "brand.json"), encoding="utf-8") as f:
+                awal = json.load(f)
+        except (OSError, ValueError):
+            pass
+    return {**ai.BRAND_AWAL, **awal, **toko.baca("brand")}
 
 
 def akses_ai():
     """Pengaturan GetRun: api_key, model, suara."""
-    return _baca(AICFG)
+    return toko.baca("ai")
 
 
 def kunci_ai():
@@ -291,21 +290,20 @@ def siapkan_untuk_ig(path):
         im = baru
     if max(im.size) > 2160:
         im.thumbnail((2160, 2160))
-    out = os.path.join(TMP, uuid.uuid4().hex + ".jpg")
+    out = os.path.join(toko.folder("sementara"), uuid.uuid4().hex + ".jpg")
     im.save(out, "JPEG", quality=90)
     return out
 
 
 def terbitkan(pid):
-    """Kirim satu posting ke FB dan/atau IG. Mengembalikan (status, pesan)."""
-    c = sambung_db()
-    c.row_factory = sqlite3.Row
+    """Kirim satu posting (brand aktif) ke FB dan/atau IG. Mengembalikan (status, pesan)."""
+    c = toko.Db()
     p = c.execute("select * from posting where id=?", (pid,)).fetchone()
     f = c.execute("select * from foto where id=?", (p["foto_id"],)).fetchone()
     cfg = baca_cfg()
     tok, page, ig = cfg.get("page_token"), cfg.get("page_id"), cfg.get("ig_id")
     hasil, ok, fb_id, ig_id = [], 0, p["fb_id"], p["ig_id"]
-    path = os.path.join(FOTO, f["file"]) if f else None
+    path = toko.jalur("foto", f["file"]) if f else None
     target = int(p["ke_fb"]) + int(p["ke_ig"])
     if not tok:
         hasil.append("Belum tersambung ke Facebook. Buka menu Koneksi.")
@@ -372,32 +370,39 @@ def terbitkan(pid):
 _kunci = threading.Lock()
 
 
-def penjadwal():
-    """Setiap 30 detik: kirim posting yang jadwalnya sudah tiba (laptop harus menyala)."""
-    while True:
+def jalankan_jadwal():
+    """Kirim posting yang jadwalnya sudah tiba, untuk semua brand."""
+    for b in BRANDS:
         try:
-            with _kunci:
-                c = sambung_db()
-                ids = [r[0] for r in c.execute(
-                    "select id from posting where status='terjadwal' and jadwal<=?", (sekarang(),))]
-                for i in ids:
-                    c.execute("update posting set status='mengirim' where id=?", (i,))
-                c.commit()
-                c.close()
+            toko.pakai(b)
+            with _kunci:  # satu posting hanya boleh diambil sekali (penjadwal, cron, atau tombol Kirim)
+                with toko.Db(b) as c:
+                    ids = [r[0] for r in c.execute(
+                        "select id from posting where status='terjadwal' and jadwal<=?", (sekarang(),))]
+                    ids = [i for i in ids if c.execute(
+                        "update posting set status='mengirim' where id=? and status='terjadwal'", (i,)).rowcount]
             for i in ids:
                 st, pesan = terbitkan(i)
-                log.info("Posting %s terjadwal: %s %s", i, st, pesan)
-        except Exception:  # jangan sampai penjadwal mati
-            log.exception("Penjadwal error")
+                log.info("[%s] Posting %s terjadwal: %s %s", b, i, st, pesan)
+        except Exception:  # jangan sampai penjadwal mati karena satu brand bermasalah
+            log.exception("Penjadwal error (%s)", b)
+
+
+def penjadwal():
+    """Setiap 30 detik: kirim posting yang jadwalnya sudah tiba (laptop/server harus menyala)."""
+    while True:
+        jalankan_jadwal()
         time.sleep(30)
 
 
 # ---------------------------------------------------------------- halaman
 @app.context_processor
 def umum():
+    if not toko.brand():  # halaman login: belum ada brand
+        return {"nama_brand": "Meja Inspirasi", "online": ONLINE}
     cfg = baca_cfg()
     return {"cfg": cfg, "tersambung": bool(cfg.get("page_token")), "ada_ai": bool(kunci_ai()),
-            "nama_brand": baca_brand().get("nama") or "Brand saya", "online": ONLINE, "akun": AKUN}
+            "nama_brand": baca_brand().get("nama") or "Brand saya", "online": ONLINE, "akun": toko.brand()}
 
 
 @app.route("/")
@@ -421,7 +426,8 @@ def simpan_foto(berkas):
             flash(f"{b.filename} dilewati: hanya JPG, PNG, atau WEBP.", "w")
             continue
         nama = uuid.uuid4().hex[:12] + ext
-        b.save(os.path.join(FOTO, nama))
+        b.save(os.path.join(toko.folder("foto"), nama))
+        toko.simpan("foto", nama)  # online: ke Supabase Storage
         judul = os.path.splitext(b.filename)[0][:80]
         cur = db().execute("insert into foto(file,judul,dibuat) values(?,?,?)", (nama, judul, sekarang()))
         simpan.append(cur.lastrowid)
@@ -446,10 +452,7 @@ def hapus_foto(fid):
     f = d.execute("select * from foto where id=?", (fid,)).fetchone()
     dipakai = d.execute("select count(*) from posting where foto_id=? and status='terjadwal'", (fid,)).fetchone()[0]
     if f and not dipakai:
-        try:
-            os.remove(os.path.join(FOTO, f["file"]))
-        except OSError:
-            pass
+        toko.hapus("foto", f["file"])
         d.execute("delete from foto where id=?", (fid,))
         d.commit()
         flash("Foto dihapus.", "ok")
@@ -460,7 +463,15 @@ def hapus_foto(fid):
 
 @app.route("/foto/<path:nama>")
 def foto(nama):
-    return send_from_directory(FOTO, nama)
+    return kirim_berkas("foto", nama)
+
+
+def kirim_berkas(jenis, nama, unduh=False):
+    """Kirim berkas brand aktif ke browser (online: diambil dulu dari penyimpanan bila belum ada di server)."""
+    p = toko.jalur(jenis, nama)
+    if not p or not os.path.exists(p):
+        abort(404)
+    return send_from_directory(toko.folder(jenis), nama, as_attachment=unduh)
 
 
 @app.route("/posting/baru", methods=["GET", "POST"])
@@ -588,10 +599,10 @@ def koneksi():
                 model = fm.get("model") if fm.get("model") in dict(ai.MODEL_PILIHAN) else ai.MODEL_AWAL
                 baru = {"api_key": k, "model": model, "suara": fm.get("suara", "").strip() or ai.SUARA_AWAL}
                 s = ai.tes_kunci(baru)
-                _tulis(AICFG, baru)
+                toko.tulis("ai", baru)
                 flash(f"Pengaturan AI tersimpan dan berfungsi ✓ Saldo GetRun: Rp {s:,.0f}".replace(",", "."), "ok")
             elif aksi == "hapus_ai":
-                _tulis(AICFG, {})
+                toko.tulis("ai", {})
                 flash("Kunci AI dihapus dari laptop ini.", "ok")
             elif aksi == "tes_ai":
                 s = ai.tes_kunci(akses_ai())
@@ -640,7 +651,7 @@ def biaya_bulan_ini(d):
 @app.route("/strategi", methods=["GET", "POST"])
 def strategi():
     if request.method == "POST":
-        _tulis(BRAND, {k: request.form.get(k, "").strip() for k in ai.BRAND_AWAL})
+        toko.tulis("brand", {k: request.form.get(k, "").strip() for k in ai.BRAND_AWAL})
         flash("Strategi brand tersimpan. Usulan berikutnya memakai data ini.", "ok")
         return redirect(url_for("strategi"))
     return render_template("strategi.html", b=baca_brand(), hal="strategi")
@@ -729,15 +740,17 @@ def riset():
 AUDIO_OK = (".mp3", ".m4a", ".wav", ".aac", ".ogg", ".opus", ".webm")  # .webm = rekaman langsung dari browser
 
 
-def simpan_audio(berkas, folder):
+def simpan_audio(berkas, jenis):
+    """Simpan upload suara/musik (jenis "suara" atau "musik"). Mengembalikan nama berkas atau None."""
     if not berkas or not berkas.filename:
         return None
     ext = os.path.splitext(berkas.filename)[1].lower()
     if ext not in AUDIO_OK:
         flash(f"{berkas.filename} dilewati: hanya MP3, M4A, WAV, AAC, OGG.", "w")
         return None
-    nama = (os.path.splitext(berkas.filename)[0][:40].replace(" ", "_") if folder == MUSIK else uuid.uuid4().hex[:12]) + ext
+    nama = (os.path.splitext(berkas.filename)[0][:40].replace(" ", "_") if jenis == "musik" else uuid.uuid4().hex[:12]) + ext
     nama = "".join(ch for ch in nama if ch.isalnum() or ch in "._-") or uuid.uuid4().hex[:12] + ext
+    folder = toko.folder(jenis)
     berkas.save(os.path.join(folder, nama))
     if ext == ".webm":
         # rekaman browser sering tanpa info durasi -> ubah ke M4A supaya durasi video bisa dihitung
@@ -749,6 +762,7 @@ def simpan_audio(berkas, folder):
         if r.returncode == 0 and os.path.exists(baru):
             os.remove(asal)
             nama = os.path.basename(baru)
+    toko.simpan(jenis, nama)
     return nama
 
 
@@ -798,16 +812,17 @@ def video_edit(vid):
             s["poin"] = [p.strip() for p in fm.get(f"poin{i}", "\n".join(s["poin"])).splitlines() if p.strip()][:3]
             s["narasi"] = fm.get(f"narasi{i}", s["narasi"]).strip() or s["narasi"]
         foto = [int(x) for x in fm.getlist("foto")][:5]
-        vo = simpan_audio(request.files.get("vo"), SUARA) or (None if fm.get("hapus_vo") else v["vo"])
-        musik = simpan_audio(request.files.get("musik_baru"), MUSIK) or (
-            fm.get("musik") if fm.get("musik") in os.listdir(MUSIK) else None)
+        vo = simpan_audio(request.files.get("vo"), "suara") or (None if fm.get("hapus_vo") else v["vo"])
+        musik = simpan_audio(request.files.get("musik_baru"), "musik") or (
+            fm.get("musik") if fm.get("musik") in toko.daftar("musik") else None)
         d.execute("update video set naskah=?, foto=?, vo=?, musik=? where id=?",
                   (json.dumps(n, ensure_ascii=False), json.dumps(foto), vo, musik, vid))
         d.commit()
         if fm.get("aksi") == "suara_ai":
             teks = " ".join(s["narasi"] for s in n["adegan"])
             try:
-                nama, b = ai.suara(akses_ai(), teks, SUARA)
+                nama, b = ai.suara(akses_ai(), teks, toko.folder("suara"))
+                toko.simpan("suara", nama)
                 d.execute("update video set vo=?, biaya=coalesce(biaya,0)+? where id=?", (nama, b, vid))
                 d.commit()
                 flash(f"Suara AI siap (± Rp {b:,.0f}). Dengarkan dulu, lalu tekan Rakit video.".replace(",", "."), "ok")
@@ -820,31 +835,31 @@ def video_edit(vid):
                 return redirect(url_for("video_edit", vid=vid))
             d.execute("update video set status='merakit', progres=0, pesan='' where id=?", (vid,))
             d.commit()
-            threading.Thread(target=rakit_video, args=(vid,), daemon=True).start()
+            threading.Thread(target=rakit_video, args=(vid, toko.brand()), daemon=True).start()
             flash("Video sedang dirakit. Biasanya 2–4 menit; halaman ini memperbarui sendiri.", "ok")
         else:
             flash("Perubahan tersimpan.", "ok")
         return redirect(url_for("video_edit", vid=vid))
     n = json.loads(v["naskah"])
-    vo_dur = perakit.durasi_audio(os.path.join(SUARA, v["vo"])) if v["vo"] else 0
+    vo_dur = perakit.durasi_audio(toko.jalur("suara", v["vo"])) if v["vo"] else 0
     durs = perakit.hitung_durasi(n["adegan"], vo_dur)
     fotos = d.execute("select * from foto order by id desc").fetchall()
-    musiks = sorted(os.listdir(MUSIK))
+    musiks = toko.daftar("musik")
     return render_template("video_edit.html", v=v, n=n, durs=durs, total=sum(durs), vo_dur=vo_dur,
                            pilih=json.loads(v["foto"] or "[]"), fotos=fotos, musiks=musiks, hal="video",
                            label=perakit.LABEL)
 
 
-def rakit_video(vid):
-    c = sambung_db()
-    c.row_factory = sqlite3.Row
+def rakit_video(vid, b):
+    toko.pakai(b)  # thread baru: tentukan brand-nya
+    c = toko.Db(b)
     v = c.execute("select * from video where id=?", (vid,)).fetchone()
     try:
         n = json.loads(v["naskah"])
         ids = json.loads(v["foto"])
         rows = {r["id"]: r["file"] for r in c.execute(
             f"select id,file from foto where id in ({','.join('?' * len(ids))})", ids)}
-        foto = [os.path.join(FOTO, rows[i]) for i in ids if i in rows]
+        foto = [toko.jalur("foto", rows[i]) for i in ids if i in rows]
         nama = f"reels_{vid}_{uuid.uuid4().hex[:6]}.mp4"
         brand = baca_brand()
 
@@ -852,15 +867,15 @@ def rakit_video(vid):
             c.execute("update video set progres=? where id=?", (p, vid))
             c.commit()
 
-        perakit.rakit(n["adegan"], foto, os.path.join(VIDEO, nama),
-                      vo=os.path.join(SUARA, v["vo"]) if v["vo"] else None,
-                      musik=os.path.join(MUSIK, v["musik"]) if v["musik"] and os.path.exists(os.path.join(MUSIK, v["musik"])) else None,
-                      merek=brand.get("nama") or "", website=brand.get("website") or "", progres=progres)
+        musik = toko.jalur("musik", v["musik"]) if v["musik"] else None
+        perakit.rakit(n["adegan"], foto, os.path.join(toko.folder("video"), nama),
+                      vo=toko.jalur("suara", v["vo"]) if v["vo"] else None,
+                      musik=musik if musik and os.path.exists(musik) else None,
+                      merek=brand.get("nama") or "", website=brand.get("website") or "", progres=progres,
+                      hemat=toko.PAKAI_SB)  # online: ukuran berkas dibatasi (penyimpanan gratis maks 50 MB)
+        toko.simpan("video", nama)
         if v["file"]:
-            try:
-                os.remove(os.path.join(VIDEO, v["file"]))
-            except OSError:
-                pass
+            toko.hapus("video", v["file"])
         c.execute("update video set status='selesai', file=?, progres=1, pesan='' where id=?", (nama, vid))
     except Exception as e:
         log.exception("Rakit video %s gagal", vid)
@@ -881,10 +896,7 @@ def video_hapus(vid):
     v = d.execute("select * from video where id=? and status!='merakit'", (vid,)).fetchone()
     if v:
         if v["file"]:
-            try:
-                os.remove(os.path.join(VIDEO, v["file"]))
-            except OSError:
-                pass
+            toko.hapus("video", v["file"])
         d.execute("delete from video where id=?", (vid,))
         d.commit()
         flash("Video dihapus.", "ok")
@@ -893,12 +905,12 @@ def video_hapus(vid):
 
 @app.route("/berkas-video/<path:nama>")
 def berkas_video(nama):
-    return send_from_directory(VIDEO, nama, as_attachment=request.args.get("unduh") == "1")
+    return kirim_berkas("video", nama, unduh=request.args.get("unduh") == "1")
 
 
 @app.route("/berkas-suara/<path:nama>")
 def berkas_suara(nama):
-    return send_from_directory(SUARA, nama)
+    return kirim_berkas("suara", nama)
 
 
 @app.route("/segera/<nama>")
@@ -907,15 +919,19 @@ def segera(nama):
 
 
 if __name__ == "__main__":
-    siapkan_db()
-    with sambung_db() as c:  # posting yang terputus di tengah jalan dijadwalkan ulang
-        c.execute("update posting set status='terjadwal' where status='mengirim'")
-        c.execute("update video set status='gagal', pesan='Aplikasi ditutup saat merakit. Tekan Rakit video lagi.' "
-                  "where status='merakit'")
+    for _b in BRANDS:
+        toko.siapkan_db(_b)
+        with toko.Db(_b) as c:  # posting yang terputus di tengah jalan dijadwalkan ulang
+            c.execute("update posting set status='terjadwal' where status='mengirim'")
+            c.execute("update video set status='gagal', pesan='Aplikasi ditutup saat merakit. Tekan Rakit video lagi.' "
+                      "where status='merakit'")
+    toko.pakai(BRANDS[0])
     threading.Thread(target=penjadwal, daemon=True).start()
     if ONLINE:
         HOST = "0.0.0.0"  # server: terima dari luar (hosting yang mengatur HTTPS di depannya)
-        print(f"Meja Inspirasi {baca_brand().get('nama', '')} (online, login wajib) di port {PORT}", flush=True)
+        print(f"Meja Inspirasi online untuk {', '.join(BRANDS)} di port {PORT} "
+              f"(database: {'Postgres' if toko.PAKAI_PG else 'SQLite'}, "
+              f"berkas: {'Supabase Storage' if toko.PAKAI_SB else 'disk'})", flush=True)
     else:
         HOST = "127.0.0.1"
         # beberapa Meja Inspirasi (mis. Sanubari & Porzia) bisa berjalan bersamaan di nomor port berbeda
@@ -930,7 +946,7 @@ if __name__ == "__main__":
         app.config["SESSION_COOKIE_NAME"] = f"meja_{PORT}"
         print(f"\n  Meja Inspirasi {baca_brand().get('nama', '')} berjalan di http://127.0.0.1:{PORT}\n"
               "  JANGAN tutup jendela ini selama aplikasi dipakai.\n")
-    log.info("Aplikasi dimulai di port %s (brand: %s, %s)", PORT, _BR or "utama", "online" if ONLINE else "laptop")
+    log.info("Aplikasi dimulai di port %s (brand: %s, %s)", PORT, ", ".join(BRANDS), "online" if ONLINE else "laptop")
     try:
         from waitress import serve  # server produksi: stabil, banyak pengguna serentak, jalan di Windows
     except ImportError:

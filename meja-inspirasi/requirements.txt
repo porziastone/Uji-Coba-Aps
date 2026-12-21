@@ -1,5 +1,8 @@
-﻿flask>=3.1,<4
+flask>=3.1,<4
 requests>=2.32,<3
 pillow>=10.1,<13
 imageio-ffmpeg>=0.5,<1
 waitress>=3.0,<4
+# database online (Supabase Postgres); tidak dipakai di mode laptop
+psycopg[binary]>=3.2,<4
+psycopg-pool>=3.2,<4

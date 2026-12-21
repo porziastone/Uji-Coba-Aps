@@ -84,7 +84,8 @@ class _Elemen:
             return
         k = min(1.0, (t - self.muncul) / 0.4)
         k = 1 - (1 - k) ** 3
-        frame.alpha_composite(self.tingkat[min(5, int(k * 5.99))], (self.x, self.y + int(50 * (1 - k))))
+        img = self.tingkat[min(5, int(k * 5.99))]
+        frame.paste(img, (self.x, self.y + int(50 * (1 - k))), img)  # tempel dengan transparansi
 
 
 def _kotak(teks, font, lebar, isi=(10, 20, 26, 190), garis=None, nomor=None, tengah=False):
@@ -193,8 +194,9 @@ def _subtitle(kata, aktif, font):
 
 # ---------------------------------------------------------------- perakit
 def rakit(adegan, foto, keluar, vo=None, musik=None, merek="Studio Sanubari Container",
-          website="sanubaricontainer.com", progres=lambda p: None):
-    """Rakit video. adegan: daftar dict (jenis, judul, poin, narasi). foto: daftar path. Mengembalikan detik."""
+          website="sanubaricontainer.com", progres=lambda p: None, hemat=False):
+    """Rakit video. adegan: daftar dict (jenis, judul, poin, narasi). foto: daftar path. Mengembalikan detik.
+    hemat=True: bitrate dibatasi ±4 Mbps supaya video 70 detik tetap di bawah 50 MB (penyimpanan online gratis)."""
     dvo = durasi_audio(vo) if vo else 0
     durs = hitung_durasi(adegan, dvo)
     total = sum(durs)
@@ -221,11 +223,17 @@ def rakit(adegan, foto, keluar, vo=None, musik=None, merek="Studio Sanubari Cont
         cmd += ["-filter_complex", ";".join(saring), "-map", "0:v", "-map", "[a]"]
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-map", "0:v", "-map", f"{n}:a"]
-    cmd += ["-t", f"{total:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+    cmd += ["-t", f"{total:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23" if hemat else "21"]
+    if hemat:
+        # server gratis: memori 512 MB. Sedikit thread & lookahead pendek = memori ffmpeg jauh lebih kecil.
+        cmd += ["-maxrate", "4M", "-bufsize", "8M", "-threads", "1", "-x264-params", "rc-lookahead=10:sync-lookahead=0"]
+    cmd += ["-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", keluar]
 
     proses = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    # lapisan gelap dipisah jadi warna + tingkat transparansi, supaya bisa ditempel langsung ke frame RGB
     gelap = _gelap()
+    gelap_warna, gelap_alfa = Image.new("RGB", (W, H), gelap.getpixel((0, 0))[:3]), gelap.getchannel("A")
     fb, fsub = _font(True, 30), _font(True, 50)
     try:
         f_no, mulai = 0, 0.0
@@ -243,15 +251,16 @@ def rakit(adegan, foto, keluar, vo=None, musik=None, merek="Studio Sanubari Cont
                 cw = int(W * 1.12 / z)
                 ch = int(H * 1.12 / z)
                 x0, y0 = (latar.width - cw) // 2, (latar.height - ch) // 2
-                fr = latar.crop((x0, y0, x0 + cw, y0 + ch)).resize((W, H), Image.BILINEAR).convert("RGBA")
-                fr.alpha_composite(gelap)
+                # langsung RGB, tanpa salinan crop/RGBA: hemat memori & CPU (penting di server gratis)
+                fr = latar.resize((W, H), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))
+                fr.paste(gelap_warna, (0, 0), gelap_alfa)
                 d = ImageDraw.Draw(fr)
                 d.text((80, 96), merek.upper(), font=fb, fill=PUTIH)
                 d.text((W - 80, 96), f"{no + 1:02d}/{len(adegan):02d}", font=fb, fill=PUTIH, anchor="ra")
                 lb = (W - 160 - 4 * 14) / 5
                 for i in range(5):
                     xa = 80 + i * (lb + 14)
-                    d.rounded_rectangle((xa, 160, xa + lb, 170), 5, fill=(255, 255, 255, 70))
+                    d.rounded_rectangle((xa, 160, xa + lb, 170), 5, fill=PUTIH)
                     isi = 1 if i < no else (p if i == no else 0)
                     if isi:
                         d.rounded_rectangle((xa, 160, xa + lb * isi, 170), 5, fill=AKSEN)
@@ -261,8 +270,8 @@ def rakit(adegan, foto, keluar, vo=None, musik=None, merek="Studio Sanubari Cont
                 if aktif not in sub_cache:
                     sub_cache = {aktif: _subtitle(kata, aktif, fsub)}
                 sb = sub_cache[aktif]
-                fr.alpha_composite(sb, (80, 1560))
-                proses.stdin.write(fr.convert("RGB").tobytes())
+                fr.paste(sb, (80, 1560), sb)
+                proses.stdin.write(fr.tobytes())
                 f_no += 1
                 if f_no % 15 == 0:
                     progres(f_no / nframe)
