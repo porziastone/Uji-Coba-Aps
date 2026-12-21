@@ -586,7 +586,7 @@ def riset():
 
 
 # ---------------------------------------------------------------- video Reels
-AUDIO_OK = (".mp3", ".m4a", ".wav", ".aac", ".ogg", ".opus")
+AUDIO_OK = (".mp3", ".m4a", ".wav", ".aac", ".ogg", ".opus", ".webm")  # .webm = rekaman langsung dari browser
 
 
 def simpan_audio(berkas, folder):
@@ -599,6 +599,16 @@ def simpan_audio(berkas, folder):
     nama = (os.path.splitext(berkas.filename)[0][:40].replace(" ", "_") if folder == MUSIK else uuid.uuid4().hex[:12]) + ext
     nama = "".join(ch for ch in nama if ch.isalnum() or ch in "._-") or uuid.uuid4().hex[:12] + ext
     berkas.save(os.path.join(folder, nama))
+    if ext == ".webm":
+        # rekaman browser sering tanpa info durasi -> ubah ke M4A supaya durasi video bisa dihitung
+        import subprocess
+        import imageio_ffmpeg
+        asal, baru = os.path.join(folder, nama), os.path.join(folder, nama[:-5] + ".m4a")
+        r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", asal,
+                            "-vn", "-c:a", "aac", "-b:a", "160k", baru], capture_output=True)
+        if r.returncode == 0 and os.path.exists(baru):
+            os.remove(asal)
+            nama = os.path.basename(baru)
     return nama
 
 

@@ -74,6 +74,12 @@ details.act{margin-top:10px}details.act summary{list-style:none}details.act summ
 .wait{display:none;align-items:center;gap:10px;font-weight:600;color:var(--acc)}
 .busy .wait{display:flex}.spin{width:18px;height:18px;border:3px solid var(--accs);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
+.dikte{display:inline-flex;margin:6px 0 2px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:#fff;font:inherit;font-size:13px;cursor:pointer;color:var(--ink)}
+.dikte:hover{border-color:var(--acc)}.dikte.on{background:#fde8e8;border-color:#d64545;color:#b42318;font-weight:600;animation:dk 1.2s ease-in-out infinite}
+@keyframes dk{50%{opacity:.6}}
+.rek{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--soft);margin:10px 0}
+.rek .naskah{max-height:220px;overflow:auto;background:#fff;border-radius:10px;padding:12px 14px;font-size:17px;line-height:1.6;margin:10px 0;border:1px solid var(--line)}
+.rek .waktu{font-variant-numeric:tabular-nums;font-weight:700;color:#b42318}
 @media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto}.grid2,.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.grid2{grid-template-columns:minmax(0,1fr)}}
 </style>
@@ -119,5 +125,29 @@ details.act{margin-top:10px}details.act summary{list-style:none}details.act summ
   </div>
 </main>
 </div>
+<script>
+/* Ketik dengan suara: tombol 🎙️ di setiap kolom teks panjang. Gratis, memakai pengenal suara bawaan Chrome/Edge. */
+(()=>{
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR)return;
+  let aktif=null;
+  document.querySelectorAll('textarea:not([data-tanpa-dikte])').forEach(ta=>{
+    const b=document.createElement('button');
+    b.type='button';b.className='dikte';b.textContent='🎙️ Bicara';b.title='Ketik dengan suara (bahasa Indonesia)';
+    ta.insertAdjacentElement('afterend',b);
+    b.addEventListener('click',()=>{
+      if(aktif){aktif.stop();return}
+      const r=new SR();r.lang='id-ID';r.continuous=true;r.interimResults=true;
+      const awal=ta.value&&!/\s$/.test(ta.value)?ta.value+' ':ta.value;let jadi='';
+      r.onresult=e=>{let sem='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)jadi+=t+' ';else sem+=t}
+        ta.value=awal+jadi+sem;ta.dispatchEvent(new Event('input'))};
+      r.onerror=e=>{if(e.error==='not-allowed')alert('Izinkan mikrofon untuk aplikasi ini: klik ikon gembok di kiri alamat → Mikrofon → Izinkan.');
+        else if(e.error==='network')alert('Ketik dengan suara butuh internet.')};
+      r.onend=()=>{aktif=null;b.classList.remove('on');b.textContent='🎙️ Bicara';ta.value=ta.value.trimEnd()};
+      r.start();aktif=r;b.classList.add('on');b.textContent='⏹ Selesai bicara';ta.focus();
+    });
+  });
+})();
+</script>
 </body>
 </html>

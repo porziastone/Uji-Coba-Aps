@@ -47,7 +47,18 @@
   {% else %}<p class="mut">Galeri masih kosong. <a href="/galeri">Upload foto proyek dulu</a>.</p>{% endif %}
 
   <h2 style="margin-top:26px">3. Suara narasi <span class="mut sm">(opsional)</span></h2>
-  <p class="sm mut">Dua cara: <b>suara AI</b> (dibacakan otomatis dari narasi di atas, ± Rp300 per video), atau <b>rekam suara Anda sendiri</b> pakai HP lalu upload. Durasi video otomatis menyesuaikan suara. Tanpa suara, video tetap jadi dengan subtitle dan musik.</p>
+  <p class="sm mut">Tiga cara: <b>rekam langsung di sini</b> (gratis), <b>upload rekaman</b> dari HP, atau <b>suara AI</b> (± Rp300 per video). Durasi video otomatis menyesuaikan suara. Tanpa suara, video tetap jadi dengan subtitle dan musik.</p>
+  <div class="rek" id="rek">
+    <b>🎙️ Rekam suara langsung</b> <span class="sm mut">— pakai mikrofon laptop. Baca naskah di bawah dengan santai; jeda antar adegan boleh.</span>
+    <div class="naskah" id="naskah">{% for s in n.adegan %}<p style="margin:0 0 10px"><span class="tag">{{loop.index}}</span> {{s.narasi}}</p>{% endfor %}</div>
+    <div class="row">
+      <button type="button" class="btn p" id="btnRek">● Mulai rekam</button>
+      <span class="waktu" id="waktuRek"></span>
+      <span class="sm mut" id="infoRek"></span>
+    </div>
+    <audio id="hasilRek" controls style="display:none;width:100%;max-width:420px;margin-top:10px"></audio>
+    <p class="hint" id="pakaiRek" style="display:none">Sudah pas? Tekan <b>Simpan perubahan</b> atau <b>Rakit video</b> di bawah, rekaman ini ikut tersimpan. Belum pas? Tekan Mulai rekam lagi.</p>
+  </div>
   {% if ada_ai %}<div class="row" style="margin-bottom:10px"><button class="btn" name="aksi" value="suara_ai" id="btnSuara">🔊 {{'Buat ulang suara AI' if v.vo else 'Buat suara AI dari narasi'}}</button>
     <span class="wait" id="waitSuara"><span class="spin"></span>Membuat suara… bisa sampai 2 menit.</span></div>
   <p class="hint" style="margin-top:-4px">Simpan perubahan teks narasi dulu sebelum membuat suara (tombol ini juga menyimpan).</p>{% endif %}
@@ -75,6 +86,36 @@
 {
 const $=i=>document.getElementById(i);
 $('frmV').addEventListener('submit',e=>{const a=e.submitter&&e.submitter.value;if(a==='suara_ai'||a==='rakit'){document.body.style.cursor='wait';if(a==='suara_ai')$('waitSuara').style.display='flex';setTimeout(()=>$('frmV').querySelectorAll('button').forEach(b=>b.disabled=true))}});
+/* Perekam suara: hasilnya dimasukkan ke kolom upload "vo", jadi tersimpan lewat tombol Simpan/Rakit */
+(()=>{
+  const b=$('btnRek');
+  if(!navigator.mediaDevices||!window.MediaRecorder){$('infoRek').textContent='Browser ini tidak mendukung perekaman. Pakai Chrome atau Edge.';b.disabled=true;return}
+  let rec=null,potong=[],mulai=0,jam=null;
+  const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+  b.addEventListener('click',async()=>{
+    if(rec){rec.stop();return}
+    let st;
+    try{st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+    catch(e){$('infoRek').textContent='Mikrofon tidak bisa dipakai. Klik ikon gembok di kiri alamat → Mikrofon → Izinkan, lalu coba lagi.';return}
+    const tipe=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+    rec=new MediaRecorder(st,tipe?{mimeType:tipe}:{});potong=[];
+    rec.ondataavailable=e=>{if(e.data.size)potong.push(e.data)};
+    rec.onstop=()=>{
+      st.getTracks().forEach(t=>t.stop());clearInterval(jam);
+      const blob=new Blob(potong,{type:rec.mimeType||'audio/webm'});
+      const ext=(rec.mimeType||'').includes('ogg')?'ogg':'webm';
+      const f=new File([blob],'rekaman-langsung.'+ext,{type:blob.type});
+      const dt=new DataTransfer();dt.items.add(f);$('vo').files=dt.files;
+      $('namaVo').textContent='Dipakai: rekaman langsung ('+fmt((Date.now()-mulai)/1000)+')';
+      $('hasilRek').src=URL.createObjectURL(blob);$('hasilRek').style.display='block';$('pakaiRek').style.display='block';
+      b.textContent='● Rekam ulang';b.classList.add('p');$('infoRek').textContent='';rec=null;
+    };
+    rec.start(1000);mulai=Date.now();
+    b.textContent='■ Selesai rekam';b.classList.remove('p');$('infoRek').textContent='Merekam… baca naskahnya.';
+    $('hasilRek').style.display='none';$('pakaiRek').style.display='none';
+    jam=setInterval(()=>$('waktuRek').textContent='● '+fmt((Date.now()-mulai)/1000),250);
+  });
+})();
 [['vo','namaVo'],['musik_baru','namaMusik']].forEach(([a,b])=>$(a).addEventListener('change',e=>{const f=e.target.files[0];if(f)$(b).textContent='Dipilih: '+f.name}));
 {% if v.status=='merakit' %}
 const cek=async()=>{const s=await fetch('/video/{{v.id}}/status').then(r=>r.json());
