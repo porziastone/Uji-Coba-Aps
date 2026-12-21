@@ -5,6 +5,8 @@ Aplikasi hanya bisa dibuka dari laptop ini sendiri (http://127.0.0.1:8000).
 """
 import datetime as dt
 import json
+import logging
+import logging.handlers
 import os
 import secrets
 import sqlite3
@@ -13,6 +15,7 @@ import threading
 import time
 import uuid
 import webbrowser
+from urllib.parse import urlsplit
 
 import requests
 from flask import (Flask, flash, g, redirect, render_template, request,
@@ -52,11 +55,49 @@ if not os.path.exists(_sk):
         f.write(secrets.token_hex(32))
 app.secret_key = open(_sk).read().strip()
 
+# Catatan kejadian & kesalahan: data/log.txt (maks 1 MB x 3 berkas), supaya masalah bisa dilacak.
+log = logging.getLogger("meja")
+log.setLevel(logging.INFO)
+_lh = logging.handlers.RotatingFileHandler(os.path.join(DATA, "log.txt"), maxBytes=1_000_000, backupCount=3,
+                                           encoding="utf-8")
+_lh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+log.addHandler(_lh)
+app.logger.addHandler(_lh)  # error halaman (500) juga tercatat
+
+
+# ---------------------------------------------------------------- keamanan
+# Aplikasi hanya untuk laptop ini. Situs lain yang dibuka di browser yang sama tidak boleh
+# mengirim formulir ke sini (mis. memposting atau memutus koneksi diam-diam).
+_HOST_OK = ("127.0.0.1", "localhost")
+
+
+@app.before_request
+def jaga_asal():
+    if (request.host or "").rsplit(":", 1)[0] not in _HOST_OK:
+        log.warning("Ditolak: host %s", request.host)
+        return "Alamat tidak dikenal. Buka aplikasi lewat http://127.0.0.1", 403
+    if request.method == "POST":
+        asal = request.headers.get("Origin") or request.headers.get("Referer")
+        if asal and urlsplit(asal).hostname not in _HOST_OK:
+            log.warning("Ditolak: formulir dari %s ke %s", asal, request.path)
+            return "Permintaan dari situs lain ditolak.", 403
+
+
+@app.errorhandler(413)
+def terlalu_besar(_):
+    flash("Berkas terlalu besar (maksimal 60 MB sekali upload).", "b")
+    return redirect(request.referrer or url_for("ringkasan"))
+
 
 # ---------------------------------------------------------------- data
+def sambung_db():
+    # timeout: tunggu bila penjadwal/perakit sedang menulis, daripada langsung error "database is locked"
+    return sqlite3.connect(DB, timeout=30)
+
+
 def db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB)
+        g.db = sambung_db()
         g.db.row_factory = sqlite3.Row
     return g.db
 
@@ -69,7 +110,8 @@ def _tutup(_):
 
 
 def siapkan_db():
-    c = sqlite3.connect(DB)
+    c = sambung_db()
+    c.execute("pragma journal_mode=wal")  # baca & tulis bisa bersamaan (halaman, penjadwal, perakit video)
     c.executescript("""
     create table if not exists foto(id integer primary key, file text, judul text, dibuat text);
     create table if not exists posting(id integer primary key, foto_id integer, cap_fb text, cap_ig text,
@@ -167,7 +209,7 @@ def siapkan_untuk_ig(path):
 
 def terbitkan(pid):
     """Kirim satu posting ke FB dan/atau IG. Mengembalikan (status, pesan)."""
-    c = sqlite3.connect(DB)
+    c = sambung_db()
     c.row_factory = sqlite3.Row
     p = c.execute("select * from posting where id=?", (pid,)).fetchone()
     f = c.execute("select * from foto where id=?", (p["foto_id"],)).fetchone()
@@ -246,7 +288,7 @@ def penjadwal():
     while True:
         try:
             with _kunci:
-                c = sqlite3.connect(DB)
+                c = sambung_db()
                 ids = [r[0] for r in c.execute(
                     "select id from posting where status='terjadwal' and jadwal<=?", (sekarang(),))]
                 for i in ids:
@@ -254,9 +296,10 @@ def penjadwal():
                 c.commit()
                 c.close()
             for i in ids:
-                terbitkan(i)
-        except Exception as e:  # jangan sampai penjadwal mati
-            print("Penjadwal:", e)
+                st, pesan = terbitkan(i)
+                log.info("Posting %s terjadwal: %s %s", i, st, pesan)
+        except Exception:  # jangan sampai penjadwal mati
+            log.exception("Penjadwal error")
         time.sleep(30)
 
 
@@ -704,7 +747,7 @@ def video_edit(vid):
 
 
 def rakit_video(vid):
-    c = sqlite3.connect(DB)
+    c = sambung_db()
     c.row_factory = sqlite3.Row
     v = c.execute("select * from video where id=?", (vid,)).fetchone()
     try:
@@ -731,6 +774,7 @@ def rakit_video(vid):
                 pass
         c.execute("update video set status='selesai', file=?, progres=1, pesan='' where id=?", (nama, vid))
     except Exception as e:
+        log.exception("Rakit video %s gagal", vid)
         c.execute("update video set status='gagal', pesan=? where id=?", (f"Gagal merakit: {e}", vid))
     c.commit()
     c.close()
@@ -775,7 +819,7 @@ def segera(nama):
 
 if __name__ == "__main__":
     siapkan_db()
-    with sqlite3.connect(DB) as c:  # posting yang terputus di tengah jalan dijadwalkan ulang
+    with sambung_db() as c:  # posting yang terputus di tengah jalan dijadwalkan ulang
         c.execute("update posting set status='terjadwal' where status='mengirim'")
         c.execute("update video set status='gagal', pesan='Aplikasi ditutup saat merakit. Tekan Rakit video lagi.' "
                   "where status='merakit'")
@@ -792,4 +836,12 @@ if __name__ == "__main__":
     app.config["SESSION_COOKIE_NAME"] = f"meja_{PORT}"
     print(f"\n  Meja Inspirasi {baca_brand().get('nama', '')} berjalan di http://127.0.0.1:{PORT}\n"
           "  JANGAN tutup jendela ini selama aplikasi dipakai.\n")
-    app.run(host="127.0.0.1", port=PORT, debug=False)
+    log.info("Aplikasi dimulai di port %s (brand: %s)", PORT, _BR or "utama")
+    try:
+        from waitress import serve  # server produksi: stabil, banyak pengguna serentak, jalan di Windows
+    except ImportError:
+        print("  (waitress belum terpasang: memakai server cadangan Flask)\n")
+        app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)
+    else:
+        # channel_timeout panjang: kirim ke Instagram & membuat suara AI bisa 1-4 menit
+        serve(app, host="127.0.0.1", port=PORT, threads=8, channel_timeout=600, ident="MejaInspirasi")
