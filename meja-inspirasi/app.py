@@ -928,7 +928,8 @@ if __name__ == "__main__":
     toko.pakai(BRANDS[0])
     threading.Thread(target=penjadwal, daemon=True).start()
     if ONLINE:
-        HOST = "0.0.0.0"  # server: terima dari luar (hosting yang mengatur HTTPS di depannya)
+        # server: hosting/nginx yang mengatur HTTPS di depannya. Di VPS dengan nginx: MEJA_HOST=127.0.0.1
+        HOST = os.environ.get("MEJA_HOST", "0.0.0.0")
         print(f"Meja Inspirasi online untuk {', '.join(BRANDS)} di port {PORT} "
               f"(database: {'Postgres' if toko.PAKAI_PG else 'SQLite'}, "
               f"berkas: {'Supabase Storage' if toko.PAKAI_SB else 'disk'})", flush=True)
