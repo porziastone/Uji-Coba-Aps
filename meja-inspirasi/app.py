@@ -1,14 +1,19 @@
-"""Meja Inspirasi Sanubari - versi laptop (tahap 1: koneksi FB & IG + posting manual).
+"""Meja Inspirasi: dashboard konten AI (koneksi FB & IG, usulan AI, video Reels, posting terjadwal).
 
-Jalankan dengan klik dua kali "Jalankan Meja Inspirasi.bat".
-Aplikasi hanya bisa dibuka dari laptop ini sendiri (http://127.0.0.1:8000).
+Dua cara menjalankan:
+- Laptop: klik dua kali "Jalankan Meja Inspirasi.bat". Hanya bisa dibuka dari laptop itu (http://127.0.0.1:8000),
+  tanpa login.
+- Online (server/Render): isi variabel lingkungan MEJA_USER dan MEJA_PASSWORD -> wajib login.
+  Lihat DEPLOY.md.
 """
 import datetime as dt
+import hmac
 import json
 import logging
 import logging.handlers
 import os
 import secrets
+import shutil
 import sqlite3
 import sys
 import threading
@@ -19,7 +24,8 @@ from urllib.parse import urlsplit
 
 import requests
 from flask import (Flask, flash, g, redirect, render_template, request,
-                   send_from_directory, url_for)
+                   send_from_directory, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 try:
     from PIL import Image, ImageOps
@@ -30,9 +36,17 @@ import ai
 import video as perakit
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-# Satu aplikasi untuk beberapa brand: "python app.py --brand porzia" memakai folder data-porzia
-_BR = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--brand"), "")
-DATA = os.path.join(BASE, f"data-{_BR}" if _BR else "data")
+# Satu aplikasi untuk beberapa brand: "python app.py --brand porzia" (atau MEJA_BRAND=porzia) memakai data-porzia
+_BR = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--brand"),
+           os.environ.get("MEJA_BRAND", "")).strip().lower()
+# Mode online: ada akun login. Tanpa MEJA_PASSWORD aplikasi tetap mode laptop seperti biasa.
+AKUN = os.environ.get("MEJA_USER", "").strip()
+SANDI = os.environ.get("MEJA_PASSWORD", "")
+ONLINE = bool(SANDI)
+if ONLINE and (not AKUN or len(SANDI) < 10):
+    sys.exit("MEJA_USER wajib diisi dan MEJA_PASSWORD minimal 10 karakter.")
+# Di server, data disimpan di disk permanen (mis. /data) lewat MEJA_DATA
+DATA = os.environ.get("MEJA_DATA") or os.path.join(BASE, f"data-{_BR}" if _BR else "data")
 FOTO = os.path.join(DATA, "foto")
 TMP = os.path.join(DATA, "sementara")
 SUARA = os.path.join(DATA, "suara")      # rekaman suara (VO)
@@ -45,7 +59,11 @@ AICFG = os.path.join(DATA, "ai.json")
 BRAND = os.path.join(DATA, "brand.json")
 DB = os.path.join(DATA, "meja.db")
 GRAPH = "https://graph.facebook.com/v23.0"
-PORT = 8000
+PORT = int(os.environ.get("PORT", 8000))
+# Strategi bawaan brand (mis. data-porzia/brand.json di repo) disalin ke disk server saat pertama jalan
+_brand_repo = os.path.join(BASE, f"data-{_BR}", "brand.json")
+if _BR and not os.path.exists(BRAND) and os.path.exists(_brand_repo):
+    shutil.copy(_brand_repo, BRAND)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
@@ -54,6 +72,12 @@ if not os.path.exists(_sk):
     with open(_sk, "w") as f:
         f.write(secrets.token_hex(32))
 app.secret_key = open(_sk).read().strip()
+if ONLINE:
+    # di belakang proxy HTTPS (Render/nginx): pakai alamat & protokol asli pengunjung
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    app.config.update(SESSION_COOKIE_SECURE=os.environ.get("MEJA_HTTP") != "1", SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=dt.timedelta(days=30),
+                      SESSION_COOKIE_NAME=f"meja_{_BR or 'utama'}")
 
 # Catatan kejadian & kesalahan: data/log.txt (maks 1 MB x 3 berkas), supaya masalah bisa dilacak.
 log = logging.getLogger("meja")
@@ -63,24 +87,89 @@ _lh = logging.handlers.RotatingFileHandler(os.path.join(DATA, "log.txt"), maxByt
 _lh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
 log.addHandler(_lh)
 app.logger.addHandler(_lh)  # error halaman (500) juga tercatat
+if ONLINE:  # di server, catatan juga tampil di panel log hosting
+    _sh = logging.StreamHandler(sys.stdout)
+    _sh.setFormatter(_lh.formatter)
+    log.addHandler(_sh)
 
 
 # ---------------------------------------------------------------- keamanan
-# Aplikasi hanya untuk laptop ini. Situs lain yang dibuka di browser yang sama tidak boleh
-# mengirim formulir ke sini (mis. memposting atau memutus koneksi diam-diam).
+# Laptop: hanya bisa dibuka dari laptop itu sendiri. Online: wajib login.
+# Keduanya: situs lain tidak boleh mengirim formulir ke sini (mis. memposting atau memutus koneksi diam-diam).
 _HOST_OK = ("127.0.0.1", "localhost")
+_BEBAS = {"masuk", "keluar", "sehat"}  # halaman yang boleh dibuka tanpa login
+_gagal = {}  # alamat IP -> waktu-waktu salah sandi (kunci sementara setelah 5x salah)
+_gagal_kunci = threading.Lock()
+
+
+def _nama_host(h):
+    return (urlsplit("//" + (h or "")).hostname or "").lower()
 
 
 @app.before_request
 def jaga_asal():
-    if (request.host or "").rsplit(":", 1)[0] not in _HOST_OK:
+    host = _nama_host(request.host)
+    if not ONLINE and host not in _HOST_OK:
         log.warning("Ditolak: host %s", request.host)
         return "Alamat tidak dikenal. Buka aplikasi lewat http://127.0.0.1", 403
     if request.method == "POST":
         asal = request.headers.get("Origin") or request.headers.get("Referer")
-        if asal and urlsplit(asal).hostname not in _HOST_OK:
+        if asal and (urlsplit(asal).hostname or "").lower() != host:
             log.warning("Ditolak: formulir dari %s ke %s", asal, request.path)
             return "Permintaan dari situs lain ditolak.", 403
+    if ONLINE and not session.get("masuk") and request.endpoint not in _BEBAS:
+        if request.endpoint == "video_status":
+            return {"masuk": False}, 401
+        return redirect(url_for("masuk", lanjut=request.full_path.rstrip("?") if request.method == "GET" else None))
+
+
+def _sandi_benar(akun, sandi):
+    return (hmac.compare_digest(akun.strip().lower().encode(), AKUN.lower().encode())
+            & hmac.compare_digest(sandi.encode(), SANDI.encode()))
+
+
+@app.route("/masuk", methods=["GET", "POST"])
+def masuk():
+    if not ONLINE:
+        return redirect(url_for("ringkasan"))
+    lanjut = request.values.get("lanjut") or "/"
+    if not lanjut.startswith("/") or lanjut.startswith("//"):
+        lanjut = "/"  # jangan mau dialihkan ke situs lain
+    salah = None
+    if request.method == "POST":
+        ip, kini = request.remote_addr or "?", time.time()
+        with _gagal_kunci:
+            daftar = [t for t in _gagal.get(ip, []) if kini - t < 900]
+            _gagal[ip] = daftar
+        if len(daftar) >= 5:
+            salah = "Terlalu banyak percobaan salah. Coba lagi 15 menit lagi."
+        elif _sandi_benar(request.form.get("akun", ""), request.form.get("sandi", "")):
+            with _gagal_kunci:
+                _gagal.pop(ip, None)
+            session.clear()
+            session.permanent = True
+            session["masuk"] = AKUN
+            log.info("Login berhasil dari %s", ip)
+            return redirect(lanjut)
+        else:
+            with _gagal_kunci:
+                _gagal.setdefault(ip, []).append(kini)
+            log.warning("Login gagal dari %s", ip)
+            salah = "Nama akun atau kata sandi salah."
+    return render_template("masuk.html", salah=salah, lanjut=lanjut,
+                           nama_brand=baca_brand().get("nama") or "Meja Inspirasi"), (401 if salah else 200)
+
+
+@app.post("/keluar")
+def keluar():
+    session.clear()
+    return redirect(url_for("masuk"))
+
+
+@app.route("/sehat")
+def sehat():
+    """Dipakai hosting untuk mengecek aplikasi hidup."""
+    return {"ok": True}
 
 
 @app.errorhandler(413)
@@ -308,7 +397,7 @@ def penjadwal():
 def umum():
     cfg = baca_cfg()
     return {"cfg": cfg, "tersambung": bool(cfg.get("page_token")), "ada_ai": bool(kunci_ai()),
-            "nama_brand": baca_brand().get("nama") or "Brand saya"}
+            "nama_brand": baca_brand().get("nama") or "Brand saya", "online": ONLINE, "akun": AKUN}
 
 
 @app.route("/")
@@ -824,24 +913,29 @@ if __name__ == "__main__":
         c.execute("update video set status='gagal', pesan='Aplikasi ditutup saat merakit. Tekan Rakit video lagi.' "
                   "where status='merakit'")
     threading.Thread(target=penjadwal, daemon=True).start()
-    # beberapa Meja Inspirasi (mis. Sanubari & Porzia) bisa berjalan bersamaan di nomor port berbeda
-    import socket
-    for p in range(8000 if not _BR else 8001, 8020):
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", p)) != 0:
-                PORT = p
-                break
-    if "--tanpa-browser" not in sys.argv:
-        threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()
-    app.config["SESSION_COOKIE_NAME"] = f"meja_{PORT}"
-    print(f"\n  Meja Inspirasi {baca_brand().get('nama', '')} berjalan di http://127.0.0.1:{PORT}\n"
-          "  JANGAN tutup jendela ini selama aplikasi dipakai.\n")
-    log.info("Aplikasi dimulai di port %s (brand: %s)", PORT, _BR or "utama")
+    if ONLINE:
+        HOST = "0.0.0.0"  # server: terima dari luar (hosting yang mengatur HTTPS di depannya)
+        print(f"Meja Inspirasi {baca_brand().get('nama', '')} (online, login wajib) di port {PORT}", flush=True)
+    else:
+        HOST = "127.0.0.1"
+        # beberapa Meja Inspirasi (mis. Sanubari & Porzia) bisa berjalan bersamaan di nomor port berbeda
+        import socket
+        for p in range(8000 if not _BR else 8001, 8020):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", p)) != 0:
+                    PORT = p
+                    break
+        if "--tanpa-browser" not in sys.argv:
+            threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()
+        app.config["SESSION_COOKIE_NAME"] = f"meja_{PORT}"
+        print(f"\n  Meja Inspirasi {baca_brand().get('nama', '')} berjalan di http://127.0.0.1:{PORT}\n"
+              "  JANGAN tutup jendela ini selama aplikasi dipakai.\n")
+    log.info("Aplikasi dimulai di port %s (brand: %s, %s)", PORT, _BR or "utama", "online" if ONLINE else "laptop")
     try:
         from waitress import serve  # server produksi: stabil, banyak pengguna serentak, jalan di Windows
     except ImportError:
         print("  (waitress belum terpasang: memakai server cadangan Flask)\n")
-        app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)
+        app.run(host=HOST, port=PORT, debug=False, threaded=True)
     else:
         # channel_timeout panjang: kirim ke Instagram & membuat suara AI bisa 1-4 menit
-        serve(app, host="127.0.0.1", port=PORT, threads=8, channel_timeout=600, ident="MejaInspirasi")
+        serve(app, host=HOST, port=PORT, threads=8, channel_timeout=600, ident="MejaInspirasi")

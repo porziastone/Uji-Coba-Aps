@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Masuk · Meja Inspirasi · {{nama_brand}}</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef6f8;--ink:#0d2730;--mut:#5a7380;--line:#dcebef;--acc:#0891a8;--bad:#c4314b;--bads:#fde7eb}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;padding:16px}
+.kartu{width:100%;max-width:380px;background:#fff;border:1px solid var(--line);border-radius:20px;padding:28px}
+.kepala{display:flex;gap:12px;align-items:center;margin-bottom:22px}
+.logo{width:44px;height:44px;border-radius:12px;background:var(--acc);display:grid;place-items:center;flex:none}
+.kepala b{display:block;font-size:18px}.kepala small{color:var(--mut)}
+label{display:block;font-weight:600;font-size:14px;margin:14px 0 6px}
+input{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;font:inherit}
+input:focus{outline:2px solid var(--acc);outline-offset:1px;border-color:var(--acc)}
+button{width:100%;margin-top:20px;padding:12px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+button:hover{filter:brightness(1.07)}
+.salah{background:var(--bads);color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:600}
+</style>
+</head>
+<body>
+<form class="kartu" method="post" action="/masuk">
+  <div class="kepala">
+    <div class="logo"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2"><rect x="2" y="7" width="20" height="11" rx="1"/><path d="M6 7v11M10 7v11M14 7v11M18 7v11"/></svg></div>
+    <div><b>Meja Inspirasi</b><small>{{nama_brand}}</small></div>
+  </div>
+  {% if salah %}<div class="salah" role="alert">{{salah}}</div>{% endif %}
+  <input type="hidden" name="lanjut" value="{{lanjut}}">
+  <label for="akun">Nama akun</label>
+  <input id="akun" name="akun" autocomplete="username" autocapitalize="none" required autofocus>
+  <label for="sandi">Kata sandi</label>
+  <input id="sandi" name="sandi" type="password" autocomplete="current-password" required>
+  <button>Masuk</button>
+</form>
+</body>
+</html>

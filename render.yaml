@@ -1,0 +1,49 @@
+# Render Blueprint: dua layanan Meja Inspirasi (Sanubari & Porzia) dari repo ini.
+# Login, data, dan alamat masing-masing terpisah. Panduan: meja-inspirasi/DEPLOY.md
+#
+# plan 0.5c-512mb = paket termurah yang bisa memakai disk. Merakit video 1080x1920 butuh banyak memori:
+# bila rakit video gagal/berhenti sendiri, ganti plan menjadi 1c-2g lalu push.
+services:
+  - type: web
+    name: meja-sanubari
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    rootDir: meja-inspirasi
+    dockerfilePath: ./Dockerfile
+    branch: main
+    autoDeployTrigger: commit
+    healthCheckPath: /sehat
+    envVars:
+      - key: MEJA_BRAND
+        value: sanubari
+      - key: MEJA_USER
+        value: sanubari
+      - key: MEJA_PASSWORD
+        sync: false  # diisi di dashboard Render saat Blueprint dibuat (minimal 10 karakter)
+    disk:
+      name: data-sanubari
+      mountPath: /app/data
+      sizeGB: 5
+
+  - type: web
+    name: meja-porzia
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    rootDir: meja-inspirasi
+    dockerfilePath: ./Dockerfile
+    branch: main
+    autoDeployTrigger: commit
+    healthCheckPath: /sehat
+    envVars:
+      - key: MEJA_BRAND
+        value: porzia
+      - key: MEJA_USER
+        value: porzia
+      - key: MEJA_PASSWORD
+        sync: false
+    disk:
+      name: data-porzia
+      mountPath: /app/data
+      sizeGB: 5

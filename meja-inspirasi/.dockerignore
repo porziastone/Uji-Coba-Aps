@@ -1,0 +1,8 @@
+# Data lokal & rahasia tidak ikut ke server (kecuali strategi bawaan brand)
+data/
+data-*/*
+!data-*/brand.json
+__pycache__/
+*.pyc
+*.bat
+.env

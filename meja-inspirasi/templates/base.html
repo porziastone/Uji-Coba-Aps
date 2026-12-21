@@ -107,6 +107,8 @@ details.act{margin-top:10px}details.act summary{list-style:none}details.act summ
   {% endfor %}
   <div class="grp">Pengaturan</div>
   <a class="nav {{'on' if hal=='koneksi'}}" href="/koneksi">Koneksi FB, IG & AI</a>
+  {% if online %}<form method="post" action="/keluar" style="margin-top:auto;padding-top:12px">
+    <button class="nav" style="width:100%;text-align:left;border:0;background:none">Keluar ({{akun}})</button></form>{% endif %}
 </aside>
 <main>
   <div class="top">
