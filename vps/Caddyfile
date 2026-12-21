@@ -1,0 +1,16 @@
+# Alamat diambil dari DOMAIN di .env (mis. 103-12-34-56.sslip.io atau meja.domainanda.com).
+# Caddy mengurus sertifikat HTTPS sendiri dan memperpanjangnya otomatis.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 70MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		-Server
+	}
+	reverse_proxy app:10000
+}

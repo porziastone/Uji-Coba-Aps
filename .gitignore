@@ -6,3 +6,6 @@ __pycache__/
 *.pyc
 .claude/settings.local.json
 tampilan-porzia/
+
+# VPS: rahasia & data hanya di server
+vps/.env
