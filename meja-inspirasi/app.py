@@ -569,9 +569,24 @@ def koneksi():
                 panjang = meta("GET", "oauth/access_token", params={
                     "grant_type": "fb_exchange_token", "client_id": app_id,
                     "client_secret": rahasia, "fb_exchange_token": tok})["access_token"]
-                pages = meta("GET", "me/accounts", params={
-                    "fields": "id,name,access_token,instagram_business_account{id,username}",
-                    "access_token": panjang}).get("data", [])
+                kolom = "id,name,access_token,instagram_business_account{id,username}"
+                pages = meta("GET", "me/accounts", params={"fields": kolom, "access_token": panjang}).get("data", [])
+                if not pages:
+                    # Page yang dikelola lewat portofolio bisnis tidak muncul di me/accounts:
+                    # ambil ID Page yang dicentang saat membuat kunci dari rincian token.
+                    rinci = meta("GET", "debug_token", params={
+                        "input_token": panjang, "access_token": f"{app_id}|{rahasia}"}).get("data", {})
+                    ids = []
+                    for g in rinci.get("granular_scopes", []):
+                        if g.get("scope") in ("pages_show_list", "pages_manage_posts", "pages_read_engagement"):
+                            ids += [i for i in g.get("target_ids", []) if i not in ids]
+                    for i in ids:
+                        try:
+                            p = meta("GET", i, params={"fields": kolom, "access_token": panjang})
+                        except GagalMeta:
+                            continue
+                        if p.get("access_token"):
+                            pages.append(p)
                 if not pages:
                     raise GagalMeta("Tidak ada Page yang Anda kelola terbaca. Pastikan saat membuat kunci, Page Anda dicentang.")
                 cfg = {"pilihan": [{"id": p["id"], "name": p["name"], "token": p["access_token"],
