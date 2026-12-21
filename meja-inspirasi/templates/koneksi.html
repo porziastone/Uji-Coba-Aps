@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% block judul %}Koneksi FB & IG{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Koneksi FB & IG</div>
+  {% if tersambung %}
+  <h1>Tersambung ✓</h1>
+  <p>Page Facebook: <b>{{cfg.page_name}}</b><br>Instagram: <b>{{('@'+cfg.ig_user) if cfg.ig_id else 'belum terhubung ke Page ini'}}</b></p>
+  {% if info %}<p class="sm mut">Pengikut Page: {{info.fb.followers_count or info.fb.fan_count or '-'}}{% if info.ig %} · Pengikut IG: {{info.ig.followers_count}} · Jumlah posting IG: {{info.ig.media_count}}{% endif %}</p>{% endif %}
+  <div class="row">
+    <form method="post"><input type="hidden" name="aksi" value="tes"><button class="btn p">Tes koneksi</button></form>
+    <form method="post" onsubmit="return confirm('Hapus koneksi dari laptop ini?')"><input type="hidden" name="aksi" value="putus"><button class="btn b">Putuskan</button></form>
+  </div>
+  {% if cfg.pilihan and cfg.pilihan|length>1 %}
+  <form method="post" class="row" style="margin-top:14px"><input type="hidden" name="aksi" value="pilih">
+    <select name="page_id" style="max-width:320px">{% for p in cfg.pilihan %}<option value="{{p.id}}" {{'selected' if p.id==cfg.page_id}}>{{p.name}}</option>{% endfor %}</select>
+    <button class="btn">Pakai Page ini</button></form>
+  {% endif %}
+  {% else %}
+  <h1>Sambungkan Facebook & Instagram</h1>
+  <p class="mut">Isi tiga kolom di bawah. Ketiganya Anda salin dari situs Meta for Developers, sesuai panduan langkah demi langkah di chat.</p>
+  {% endif %}
+</div>
+
+<form class="card" method="post" autocomplete="off">
+  <h2>{{'Sambungkan ulang' if tersambung else 'Isi kunci dari Meta'}}</h2>
+  <input type="hidden" name="aksi" value="sambung">
+  <label class="f" for="app_id">App ID</label>
+  <input type="text" id="app_id" name="app_id" value="{{cfg.app_id or ''}}" inputmode="numeric" placeholder="Deretan angka, dari Pengaturan Aplikasi → Dasar">
+  <label class="f" for="app_secret">App Secret</label>
+  <input type="password" id="app_secret" name="app_secret" placeholder="Dari Pengaturan Aplikasi → Dasar → klik Tampilkan">
+  <label class="f" for="token">Kunci akses (User Access Token)</label>
+  <input type="password" id="token" name="token" placeholder="Dari Graph API Explorer, diawali huruf EAA…">
+  <p class="hint">Kunci disimpan hanya di laptop ini (file data\koneksi.json). App Secret tidak disimpan. Jangan kirim kunci ini ke siapa pun, termasuk ke chat.</p>
+  <button class="btn p" style="margin-top:10px">Sambungkan</button>
+</form>
+
+<div class="card" id="ai">
+  <div class="eyebrow">Kunci AI (GetRun)</div>
+  {% if ada_ai %}
+  <h2>Kunci AI tersimpan ✓</h2>
+  <p class="mut">Dipakai untuk analisa tren, usulan konten, naskah video, dan suara AI. Klik “Tes AI” untuk melihat sisa saldo.</p>
+  <div class="row">
+    <form method="post"><input type="hidden" name="aksi" value="tes_ai"><button class="btn p">Tes AI</button></form>
+    <form method="post" onsubmit="return confirm('Hapus kunci AI dari laptop ini?')"><input type="hidden" name="aksi" value="hapus_ai"><button class="btn b">Hapus kunci</button></form>
+  </div>
+  {% else %}
+  <h2>Isi kunci AI</h2>
+  <p class="mut">Masuk ke getrun.id, isi saldo (bisa QRIS), buat API key, lalu tempel di sini.</p>
+  {% endif %}
+  <form method="post" autocomplete="off" style="margin-top:8px">
+    <input type="hidden" name="aksi" value="kunci_ai">
+    <label class="f" for="api_key">{{'Ganti kunci API (kosongkan bila tetap)' if ada_ai else 'Kunci API GetRun'}}</label>
+    <input type="password" id="api_key" name="api_key" placeholder="Diawali run_live_…">
+    <label class="f" for="model">Model AI untuk teks</label>
+    <select id="model" name="model" style="max-width:420px">
+      {% for k,t in model_pilihan %}<option value="{{k}}" {{'selected' if k==(akses.model or model_awal)}}>{{t}}</option>{% endfor %}
+    </select>
+    <label class="f" for="suara">Nama suara AI untuk video</label>
+    <input type="text" id="suara" name="suara" value="{{akses.suara or suara_awal}}" style="max-width:420px">
+    <div class="hint">Suara dari Gemini TTS di GetRun. Bila hasilnya kurang cocok, ganti dengan nama suara lain dari halaman model di getrun.id.</div>
+    <p class="hint">Kunci disimpan hanya di laptop ini (file data\ai.json) dan hanya dikirim ke GetRun. Jangan kirim kunci ini ke siapa pun, termasuk ke chat.</p>
+    <button class="btn p" style="margin-top:10px">Simpan & tes</button>
+  </form>
+</div>
+{% endblock %}

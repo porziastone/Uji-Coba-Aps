@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block judul %}Jadwal & riwayat{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Jadwal & riwayat</div>
+  <h1>Semua posting</h1>
+  <p class="mut">Posting terjadwal dikirim otomatis selama laptop dan aplikasi ini menyala.</p>
+  <a class="btn p" href="/posting/baru">+ Buat posting</a>
+</div>
+<div class="card list">
+{% for p in rows %}
+  <div>{% if p.file %}<img class="thumb" src="/foto/{{p.file}}" alt="">{% endif %}
+    <div style="flex:1;min-width:220px"><b>{{p.cap_fb[:90]}}{% if p.cap_fb|length>90 %}…{% endif %}</b>
+      <div class="sm mut">{{p.jadwal.replace('T',' jam ')}}</div>
+      {% if p.hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{p.hasil}}</div>{% endif %}</div>
+    {% include "_status.html" %}
+    {% if p.status in ('terjadwal','gagal','sebagian') %}
+    <form method="post" action="/jadwal/{{p.id}}/kirim"><button class="btn">{{'Kirim sekarang' if p.status=='terjadwal' else 'Coba kirim ulang'}}</button></form>
+    {% endif %}
+    {% if p.status in ('terjadwal','gagal') %}
+    <form method="post" action="/jadwal/{{p.id}}/batal" onsubmit="return confirm('Batalkan posting ini?')"><button class="btn b">Batalkan</button></form>
+    {% endif %}
+  </div>
+{% else %}<p class="mut">Belum ada posting.</p>{% endfor %}
+</div>
+{% endblock %}

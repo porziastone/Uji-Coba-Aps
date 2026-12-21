@@ -1,0 +1,8 @@
+# Data pribadi & kunci rahasia (API key, token Meta, foto, video) TIDAK ikut ke GitHub
+meja-inspirasi/data/
+meja-inspirasi/data-*/*
+!meja-inspirasi/data-porzia/brand.json
+__pycache__/
+*.pyc
+.claude/settings.local.json
+tampilan-porzia/

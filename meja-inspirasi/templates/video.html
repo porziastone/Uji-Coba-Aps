@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% block judul %}Video Reels{% endblock %}
+{% block isi %}
+<form class="card" method="post" action="/video/naskah" id="frmN">
+  <div class="eyebrow">Video Reels otomatis</div>
+  <h1>Ubah ide konten jadi video Reels</h1>
+  <p class="mut">AI menulis naskah 5 adegan (Pembuka, Masalah, Kenapa terjadi, Solusi, Ajakan). Aplikasi merakit videonya dari foto proyek asli Anda, lengkap dengan teks bergerak, subtitle, suara, dan musik. Tanpa biaya AI video.</p>
+  {% if not ada_ai %}
+  <div class="flash w">Kunci AI belum diisi. <a href="/koneksi#ai">Isi di menu Koneksi</a> dulu.</div>
+  {% elif not us %}
+  <div class="flash w">Belum ada usulan konten. <a href="/usulan">Buat usulan dulu</a>, lalu kembali ke sini.</div>
+  {% else %}
+  <label class="f" for="usulan_id">Pilih usulan konten</label>
+  <select id="usulan_id" name="usulan_id">
+    {% for u in us %}<option value="{{u.id}}">{{'✓ ' if u.status=='disetujui'}}{{u.x.judul}} ({{u.x.format}})</option>{% endfor %}
+  </select>
+  <div class="row" style="margin-top:12px"><button class="btn p">Tulis naskah video</button>
+    <div class="wait"><span class="spin"></span>AI sedang menulis naskah… sekitar 1 menit.</div></div>
+  {% endif %}
+</form>
+
+{% for v in vids %}
+<div class="card row" style="align-items:flex-start">
+  {% if v.status=='selesai' %}<video src="/berkas-video/{{v.file}}" style="width:120px;border-radius:12px;background:#000" muted preload="metadata"></video>{% endif %}
+  <div style="flex:1;min-width:220px">
+    <h3>{{v.n.judul_video}}</h3>
+    <div class="sm mut">{{v.dibuat.replace('T',' ')}}</div>
+    {% set st={'naskah':('Naskah siap','tag'),'merakit':('Sedang dirakit…','tag w'),'selesai':('Video jadi ✓','tag ok'),'gagal':('Gagal','tag b')}[v.status] %}
+    <span class="{{st[1]}}" style="margin-top:6px">{{st[0]}}</span>
+  </div>
+  <div class="row">
+    <a class="btn p" href="/video/{{v.id}}">Buka</a>
+    {% if v.status=='selesai' %}<a class="btn" href="/berkas-video/{{v.file}}?unduh=1">Unduh MP4</a>{% endif %}
+    <form method="post" action="/video/{{v.id}}/hapus" onsubmit="return confirm('Hapus video ini?')"><button class="btn b">Hapus</button></form>
+  </div>
+</div>
+{% endfor %}
+<script>{const f=document.getElementById('frmN');if(f)f.addEventListener('submit',()=>{f.classList.add('busy');f.querySelectorAll('button').forEach(b=>b.disabled=true)})}</script>
+{% endblock %}

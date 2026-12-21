@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block judul %}Meja Inspirasi{% endblock %} · {{nama_brand}}</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef6f8;--panel:#fff;--soft:#f5fafb;--ink:#0d2730;--mut:#5a7380;--line:#dcebef;--acc:#0891a8;--accs:#e0f5f8;--hot:#ff6a3d;
+--ok:#0f8a5f;--oks:#e1f6ec;--warn:#b26b00;--warns:#fff3dc;--bad:#c4314b;--bads:#fde7eb;--fb:#1877f2;--ig:#d6249f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Plus Jakarta Sans",system-ui,sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h1{font-size:clamp(26px,3.2vw,34px);line-height:1.1;margin:.2em 0 .3em;letter-spacing:-.02em}
+h2{font-size:19px;margin:0 0 12px}h3{font-size:16px;margin:0 0 4px}p{margin:0 0 10px}
+a{color:var(--acc)}
+.app{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:100vh;gap:16px;padding:16px}
+aside{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px 14px;display:flex;flex-direction:column;gap:2px;position:sticky;top:16px;height:calc(100vh - 32px);overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 8px 14px}
+.logo{width:40px;height:40px;border-radius:12px;background:var(--acc);display:grid;place-items:center;flex:none}
+.brand b{display:block;font-size:16px;color:var(--acc)}.brand small{font-size:12px;color:var(--mut)}
+.grp{font-size:12px;font-weight:700;color:var(--acc);margin:14px 10px 4px}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;color:var(--ink);text-decoration:none;font-weight:500;min-height:42px}
+.nav:hover{background:var(--soft)}
+.nav.on{background:var(--accs);color:var(--acc);font-weight:700}
+.nav.off{color:var(--mut)}.nav.off small{margin-left:auto;font-size:11px;background:var(--soft);border-radius:99px;padding:0 8px}
+main{display:flex;flex-direction:column;gap:16px}
+.top{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}.dot.ok{background:var(--ok)}
+.view{max-width:1050px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.eyebrow{font-size:13px;font-weight:700;color:var(--acc)}
+.mut{color:var(--mut)}.sm{font-size:13px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.big{font-size:32px;font-weight:800;line-height:1.1}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:9px 16px;min-height:44px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:inherit}
+.btn:hover{border-color:var(--acc)}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.b{color:var(--bad);background:var(--bads);border-color:transparent}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px;background:var(--accs);color:var(--acc)}
+.tag.ok{background:var(--oks);color:var(--ok)}.tag.w{background:var(--warns);color:var(--warn)}.tag.b{background:var(--bads);color:var(--bad)}
+.tag.fb{background:#1877f21a;color:var(--fb)}.tag.ig{background:#d6249f1a;color:var(--ig)}
+textarea,input[type=text],input[type=password],input[type=datetime-local],select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 12px;font-size:16px}
+textarea{min-height:140px;resize:vertical}
+label.f{display:block;font-size:14px;font-weight:600;margin:14px 0 5px}
+.flash{border-radius:12px;padding:12px 16px;font-weight:600;white-space:pre-line}
+.flash.ok{background:var(--oks);color:var(--ok)}.flash.w{background:var(--warns);color:var(--warn)}.flash.b{background:var(--bads);color:var(--bad)}
+.list>div{display:flex;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.list>div:first-child{border-top:0}
+.thumb{width:64px;height:64px;border-radius:10px;object-fit:cover;background:var(--soft);flex:none}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.gal img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;display:block;background:var(--soft)}
+.pick input{position:absolute;opacity:0}
+.pick label{display:block;border:3px solid transparent;border-radius:15px;cursor:pointer}
+.pick input:checked+label{border-color:var(--acc)}
+.pick input:focus-visible+label{outline:2px solid var(--acc)}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:20px;text-align:center;display:block;cursor:pointer;background:var(--soft)}
+.chk{display:inline-flex;gap:8px;align-items:center;font-weight:600;min-height:44px;margin-right:18px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.steps>div{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.steps>div:first-child{border-top:0}
+.num{width:28px;height:28px;border-radius:50%;background:var(--accs);color:var(--acc);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.hint{font-size:13px;color:var(--mut);margin-top:4px}
+.cap{white-space:pre-wrap;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14px;margin:6px 0 4px}
+.prop{scroll-margin-top:16px}.prop.disetujui{border-color:var(--ok);box-shadow:inset 4px 0 0 var(--ok)}
+.tabs{display:flex;gap:6px;margin-top:12px}.tabs button{border:1px solid var(--line);background:var(--panel);border-radius:99px;padding:6px 14px;font-weight:600;font-size:13px;min-height:36px}
+.tabs button[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+details.act{margin-top:10px}details.act summary{list-style:none}details.act summary::-webkit-details-marker{display:none}
+.wait{display:none;align-items:center;gap:10px;font-weight:600;color:var(--acc)}
+.busy .wait{display:flex}.spin{width:18px;height:18px;border:3px solid var(--accs);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr)}aside{position:static;height:auto}.grid2,.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.grid2{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2"><rect x="2" y="7" width="20" height="11" rx="1"/><path d="M6 7v11M10 7v11M14 7v11M18 7v11"/></svg></div>
+    <div><b>Meja Inspirasi</b><small>{{nama_brand}}</small></div>
+  </div>
+  <a class="nav {{'on' if hal=='ringkasan'}}" href="/">Ringkasan</a>
+  <div class="grp">Ide konten (AI)</div>
+  <a class="nav {{'on' if hal=='usulan'}}" href="/usulan">Usulan konten</a>
+  <a class="nav {{'on' if hal=='video'}}" href="/video">Video Reels</a>
+  <a class="nav {{'on' if hal=='riset'}}" href="/riset">Riset & tren</a>
+  <a class="nav {{'on' if hal=='strategi'}}" href="/strategi">Strategi brand</a>
+  <div class="grp">Posting</div>
+  <a class="nav {{'on' if hal=='posting'}}" href="/posting/baru">+ Buat posting manual</a>
+  <a class="nav {{'on' if hal=='jadwal'}}" href="/jadwal">Jadwal & riwayat</a>
+  <a class="nav {{'on' if hal=='galeri'}}" href="/galeri">Galeri foto</a>
+  <div class="grp">Tahap berikutnya</div>
+  {% for k,t in [('inbox','Inbox pesan'),('laporan','Laporan')] %}
+  <a class="nav off {{'on' if hal==k}}" href="/segera/{{k}}">{{t}}<small>segera</small></a>
+  {% endfor %}
+  <div class="grp">Pengaturan</div>
+  <a class="nav {{'on' if hal=='koneksi'}}" href="/koneksi">Koneksi FB, IG & AI</a>
+</aside>
+<main>
+  <div class="top">
+    {% if tersambung %}
+    <span class="chip"><span class="dot ok"></span>Facebook: {{cfg.page_name}}</span>
+    <span class="chip"><span class="dot {{'ok' if cfg.ig_id}}"></span>Instagram: {{('@'+cfg.ig_user) if cfg.ig_id else 'belum terhubung'}}</span>
+    {% else %}
+    <span class="chip"><span class="dot"></span>Belum tersambung ke Facebook & Instagram</span>
+    <a class="btn" href="/koneksi">Sambungkan</a>
+    {% endif %}
+    <span class="chip"><span class="dot {{'ok' if ada_ai}}"></span>AI: {{'siap' if ada_ai else 'kunci belum diisi'}}</span>
+  </div>
+  <div class="view">
+    {% for kat,pesan in get_flashed_messages(with_categories=true) %}<div class="flash {{kat}}">{{pesan}}</div>{% endfor %}
+    {% block isi %}{% endblock %}
+  </div>
+</main>
+</div>
+</body>
+</html>

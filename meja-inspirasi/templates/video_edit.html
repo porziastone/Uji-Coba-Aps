@@ -1,0 +1,86 @@
+{% extends "base.html" %}{% block judul %}Video Reels{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow"><a href="/video">← Video Reels</a></div>
+  <h1>{{n.judul_video}}</h1>
+  <p class="mut">Perkiraan durasi: <b>{{'%d'|format(total)}} detik</b>{% if vo_dur %} (mengikuti rekaman suara {{'%d'|format(vo_dur)}} detik){% else %} (dihitung dari panjang narasi){% endif %}.</p>
+  <div id="status">
+  {% if v.status=='merakit' %}
+    <div class="flash w">Sedang dirakit… <span id="persen">{{'%d'|format((v.progres or 0)*100)}}</span>%. Jangan tutup aplikasi.</div>
+  {% elif v.status=='gagal' %}
+    <div class="flash b">{{v.pesan}}</div>
+  {% elif v.status=='selesai' %}
+    <div class="row" style="align-items:flex-start">
+      <video src="/berkas-video/{{v.file}}" controls style="width:260px;max-width:100%;border-radius:14px;background:#000"></video>
+      <div style="flex:1;min-width:220px">
+        <h2>Video jadi ✓</h2>
+        <p class="mut">Putar dulu untuk mengecek. Kalau ada yang ingin diubah, edit teks di bawah lalu rakit ulang.</p>
+        <a class="btn p" href="/berkas-video/{{v.file}}?unduh=1">Unduh MP4</a>
+        <p class="hint">Unggah lewat Meta Business Suite sebagai Reels (Facebook + Instagram). Caption ambil dari usulan kontennya.</p>
+      </div>
+    </div>
+  {% endif %}
+  </div>
+</div>
+
+<form class="card" method="post" enctype="multipart/form-data" id="frmV">
+  <h2>1. Teks video</h2>
+  <label class="f" for="judul_video">Judul video (untuk catatan Anda)</label>
+  <input type="text" id="judul_video" name="judul_video" value="{{n.judul_video}}">
+  {% for s in n.adegan %}
+  <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:6px">
+    <div class="row" style="margin-top:10px"><span class="tag">{{loop.index}}. {{label[s.jenis]}}</span><span class="sm mut">± {{'%d'|format(durs[loop.index0])}} detik</span></div>
+    <label class="f" for="judul{{loop.index0}}">Teks besar di layar</label>
+    <input type="text" id="judul{{loop.index0}}" name="judul{{loop.index0}}" value="{{s.judul}}" maxlength="60">
+    <label class="f" for="poin{{loop.index0}}">Poin yang muncul satu per satu <span class="mut sm">(satu per baris, maksimal 3)</span></label>
+    <textarea id="poin{{loop.index0}}" name="poin{{loop.index0}}" style="min-height:80px">{{s.poin|join('\n')}}</textarea>
+    <label class="f" for="narasi{{loop.index0}}">Narasi / teks untuk suara <span class="mut sm">(juga tampil sebagai subtitle)</span></label>
+    <textarea id="narasi{{loop.index0}}" name="narasi{{loop.index0}}" style="min-height:80px">{{s.narasi}}</textarea>
+  </div>
+  {% endfor %}
+
+  <h2 style="margin-top:26px">2. Foto latar <span class="mut sm">(pilih 1–5, urutan sesuai adegan)</span></h2>
+  {% if fotos %}
+  <div class="gal">
+    {% for x in fotos %}<div class="pick" style="position:relative"><input type="checkbox" name="foto" id="vf{{x.id}}" value="{{x.id}}" {{'checked' if x.id in pilih}}><label for="vf{{x.id}}"><img src="/foto/{{x.file}}" alt="{{x.judul}}"></label></div>{% endfor %}
+  </div>
+  {% else %}<p class="mut">Galeri masih kosong. <a href="/galeri">Upload foto proyek dulu</a>.</p>{% endif %}
+
+  <h2 style="margin-top:26px">3. Suara narasi <span class="mut sm">(opsional)</span></h2>
+  <p class="sm mut">Dua cara: <b>suara AI</b> (dibacakan otomatis dari narasi di atas, ± Rp300 per video), atau <b>rekam suara Anda sendiri</b> pakai HP lalu upload. Durasi video otomatis menyesuaikan suara. Tanpa suara, video tetap jadi dengan subtitle dan musik.</p>
+  {% if ada_ai %}<div class="row" style="margin-bottom:10px"><button class="btn" name="aksi" value="suara_ai" id="btnSuara">🔊 {{'Buat ulang suara AI' if v.vo else 'Buat suara AI dari narasi'}}</button>
+    <span class="wait" id="waitSuara"><span class="spin"></span>Membuat suara… bisa sampai 2 menit.</span></div>
+  <p class="hint" style="margin-top:-4px">Simpan perubahan teks narasi dulu sebelum membuat suara (tombol ini juga menyimpan).</p>{% endif %}
+  {% if v.vo %}<audio src="/berkas-suara/{{v.vo}}" controls style="width:100%;max-width:420px"></audio>
+  <label class="chk"><input type="checkbox" name="hapus_vo"> Hapus rekaman ini</label>{% endif %}
+  <label class="drop" for="vo"><b>{{'Ganti rekaman' if v.vo else '+ Upload rekaman suara'}}</b><br><span class="sm mut" id="namaVo">MP3, M4A, atau WAV</span>
+    <input type="file" id="vo" name="vo" accept="audio/*" hidden></label>
+
+  <h2 style="margin-top:26px">4. Musik latar <span class="mut sm">(opsional)</span></h2>
+  <p class="sm mut">Pakai musik bebas royalti, misalnya dari YouTube Audio Library atau Pixabay Music. Musik berhak cipta bisa membuat video dibisukan Instagram.</p>
+  <select name="musik" style="max-width:420px">
+    <option value="">Tanpa musik</option>
+    {% for m in musiks %}<option value="{{m}}" {{'selected' if m==v.musik}}>{{m}}</option>{% endfor %}
+  </select>
+  <label class="drop" for="musik_baru" style="margin-top:10px"><b>+ Tambah musik ke koleksi</b><br><span class="sm mut" id="namaMusik">MP3</span>
+    <input type="file" id="musik_baru" name="musik_baru" accept="audio/*" hidden></label>
+
+  <div class="row" style="margin-top:24px">
+    <button class="btn" name="aksi" value="simpan">Simpan perubahan</button>
+    <button class="btn p" name="aksi" value="rakit" {{'disabled' if v.status=='merakit'}}>🎬 {{'Rakit ulang video' if v.status=='selesai' else 'Rakit video'}}</button>
+  </div>
+  <p class="hint">Merakit video 1 menit butuh sekitar 2–4 menit di laptop. Selama itu aplikasi tetap bisa dipakai.</p>
+</form>
+<script>
+{
+const $=i=>document.getElementById(i);
+$('frmV').addEventListener('submit',e=>{const a=e.submitter&&e.submitter.value;if(a==='suara_ai'||a==='rakit'){document.body.style.cursor='wait';if(a==='suara_ai')$('waitSuara').style.display='flex';setTimeout(()=>$('frmV').querySelectorAll('button').forEach(b=>b.disabled=true))}});
+[['vo','namaVo'],['musik_baru','namaMusik']].forEach(([a,b])=>$(a).addEventListener('change',e=>{const f=e.target.files[0];if(f)$(b).textContent='Dipilih: '+f.name}));
+{% if v.status=='merakit' %}
+const cek=async()=>{const s=await fetch('/video/{{v.id}}/status').then(r=>r.json());
+  if(s.status==='merakit'){$('persen').textContent=Math.round((s.progres||0)*100);setTimeout(cek,2000)}else location.reload()};
+setTimeout(cek,2000);
+{% endif %}
+}
+</script>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block judul %}Riset & tren{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Riset & tren</div>
+  <h1>Apa yang sedang ramai</h1>
+  <p class="mut">Setiap kali Anda membuat usulan, AI merangkum tren yang relevan dan mencatatnya di sini. Riset dipakai ulang di hari yang sama supaya hemat biaya.</p>
+  <a class="btn p" href="/usulan">Buat usulan konten</a>
+</div>
+{% for r in rows %}
+<div class="card">
+  <div class="row"><b>{{r.tanggal|tgl}}</b>{% if r.arahan %}<span class="tag">Tema: {{r.arahan}}</span>{% endif %}<span class="sm mut">Rp {{'{:,.0f}'.format(r.biaya or 0).replace(',','.')}}</span></div>
+  <div class="cap" style="margin-top:10px">{{r.teks}}</div>
+</div>
+{% else %}
+<div class="card"><p class="mut">Belum ada riset. Riset dibuat otomatis saat Anda menekan “Buat 5 usulan”.</p></div>
+{% endfor %}
+{% endblock %}

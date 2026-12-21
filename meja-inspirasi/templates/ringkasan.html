@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% block judul %}Ringkasan{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Meja Inspirasi · {{nama_brand}}</div>
+  {% if not tersambung %}
+  <h1>Langkah pertama: sambungkan Facebook dan Instagram</h1>
+  <p class="mut">Setelah tersambung, Anda bisa langsung posting atau menjadwalkan foto proyek ke Page dan Instagram dari sini.</p>
+  <div class="row"><a class="btn p" href="/koneksi">Sambungkan sekarang</a><a class="btn" href="/galeri">Upload foto proyek dulu</a></div>
+  {% else %}
+  <h1>{% if hit.terjadwal %}{{hit.terjadwal}} posting menunggu jadwal terbit{% else %}Siap posting hari ini?{% endif %}</h1>
+  <p class="mut">Tersambung ke {{cfg.page_name}}{% if cfg.ig_id %} dan @{{cfg.ig_user}}{% endif %}. Posting terjadwal dikirim otomatis selama laptop dan aplikasi menyala.</p>
+  <div class="row"><a class="btn p" href="/posting/baru">+ Buat posting</a><a class="btn" href="/jadwal">Lihat jadwal</a></div>
+  {% endif %}
+</div>
+<div class="grid4">
+  <div class="card"><span class="sm mut">Terjadwal</span><div class="big">{{hit.terjadwal}}</div></div>
+  <div class="card"><span class="sm mut">Terkirim</span><div class="big">{{hit.terkirim}}</div></div>
+  <div class="card"><span class="sm mut">Gagal / sebagian</span><div class="big">{{hit.gagal + hit.sebagian}}</div></div>
+  <div class="card"><span class="sm mut">Foto di galeri</span><div class="big">{{nfoto}}</div></div>
+</div>
+<div class="card">
+  <h2>Posting terakhir</h2>
+  <div class="list">
+  {% for p in akhir %}
+    <div>{% if p.file %}<img class="thumb" src="/foto/{{p.file}}" alt="">{% endif %}
+      <div style="flex:1;min-width:200px"><b>{{p.cap_fb[:80]}}{% if p.cap_fb|length>80 %}…{% endif %}</b>
+      <div class="sm mut">{{p.jadwal.replace('T',' ')}}</div></div>
+      {% include "_status.html" %}</div>
+  {% else %}<p class="mut">Belum ada posting.</p>{% endfor %}
+  </div>
+</div>
+{% endblock %}

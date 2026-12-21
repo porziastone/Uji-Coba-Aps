@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block judul %}Segera hadir{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Tahap berikutnya</div>
+  <h1>{{ {'usulan':'Usulan konten AI','riset':'Riset & analisa','inbox':'Inbox pesan','laporan':'Laporan'}.get(nama,'Fitur ini') }} sedang disiapkan</h1>
+  <p class="mut">Tahap 1 berfokus pada koneksi Facebook & Instagram dan posting manual. Menu ini aktif di tahap berikutnya, setelah koneksi teruji. Contoh tampilannya bisa dilihat di prototipe Meja Inspirasi.</p>
+  <a class="btn" href="/">Kembali ke ringkasan</a>
+</div>
+{% endblock %}

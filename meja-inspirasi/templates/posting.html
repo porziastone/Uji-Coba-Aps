@@ -1,0 +1,52 @@
+{% extends "base.html" %}{% block judul %}Buat posting{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Posting manual</div>
+  <h1>Buat posting ke Facebook dan Instagram</h1>
+  <p class="mut">Pilih foto, tulis caption, lalu kirim sekarang atau jadwalkan.</p>
+  {% if f.judul_usulan %}<div class="flash ok" style="margin-top:8px">Caption diisi dari usulan AI: “{{f.judul_usulan}}”.
+Foto yang disarankan: {{f.saran_foto}}</div>{% endif %}
+  {% if not tersambung %}<p class="hint">Facebook & Instagram belum tersambung: sementara, salin caption di bawah lalu jadwalkan lewat Meta Business Suite.</p>{% endif %}
+</div>
+<form class="card" method="post" enctype="multipart/form-data" id="frm">
+  <h2>1. Foto</h2>
+  <label class="drop" for="foto"><b>+ Upload foto baru</b><br><span class="sm mut" id="namaFoto">JPG atau PNG. Atau pilih dari galeri di bawah.</span>
+    <input type="file" id="foto" name="foto" accept="image/jpeg,image/png,image/webp" hidden></label>
+  {% if fotos %}
+  <p class="sm mut" style="margin-top:12px">Atau pilih dari galeri:</p>
+  <div class="gal">
+    {% for x in fotos %}<div class="pick" style="position:relative"><input type="radio" name="foto_id" id="fp{{x.id}}" value="{{x.id}}" {{'checked' if f.foto_id|string==x.id|string}}><label for="fp{{x.id}}"><img src="/foto/{{x.file}}" alt="{{x.judul}}"></label></div>{% endfor %}
+  </div>
+  {% endif %}
+
+  <h2 style="margin-top:24px">2. Caption</h2>
+  <label class="f" for="cap_fb">Caption Facebook</label>
+  <textarea id="cap_fb" name="cap_fb" placeholder="Tulis caption. Taruh kata kunci di kalimat pertama, misalnya: Kafe kontainer 2 × 20 ft di …">{{f.cap_fb or ''}}</textarea>
+  <label class="f" for="cap_ig">Caption Instagram <span class="mut sm">(kosongkan bila sama dengan Facebook)</span></label>
+  <textarea id="cap_ig" name="cap_ig" placeholder="Boleh lebih singkat, 3–5 hashtag di akhir.">{{f.cap_ig or ''}}</textarea>
+  <div class="hint" id="hitung"></div>
+
+  <h2 style="margin-top:24px">3. Terbit ke</h2>
+  <label class="chk"><input type="checkbox" name="fb" {{'checked' if f.fb}}> Facebook</label>
+  <label class="chk"><input type="checkbox" name="ig" {{'checked' if f.ig}}> Instagram</label>
+
+  <h2 style="margin-top:18px">4. Kapan</h2>
+  <label class="chk"><input type="radio" name="kapan" value="sekarang" {{'checked' if f.kapan!='jadwal'}}> Kirim sekarang</label>
+  <label class="chk"><input type="radio" name="kapan" value="jadwal" {{'checked' if f.kapan=='jadwal'}}> Jadwalkan</label>
+  <div id="boxJadwal" style="max-width:300px"><label class="f" for="jadwal">Tanggal & jam (WIB)</label><input type="datetime-local" id="jadwal" name="jadwal" value="{{f.jadwal or ''}}">
+  <div class="hint">Laptop dan aplikasi harus menyala pada jam tersebut.</div></div>
+
+  <div class="row" style="margin-top:22px"><button class="btn p" type="submit" id="kirim">Kirim</button><a class="btn" href="/">Batal</a></div>
+</form>
+<script>
+{
+const $=i=>document.getElementById(i);
+const up=()=>{const s=document.querySelector('[name=kapan]:checked').value;$('boxJadwal').hidden=s!=='jadwal';$('kirim').textContent=s==='jadwal'?'Jadwalkan':'Kirim sekarang'};
+document.querySelectorAll('[name=kapan]').forEach(e=>e.addEventListener('change',up));up();
+$('foto').addEventListener('change',e=>{const f=e.target.files[0];if(f){$('namaFoto').textContent='Dipilih: '+f.name;document.querySelectorAll('[name=foto_id]').forEach(r=>r.checked=false)}});
+const hit=()=>{const t=$('cap_ig').value||$('cap_fb').value;const h=(t.match(/#/g)||[]).length;$('hitung').textContent=`Instagram: ${t.length}/2.200 karakter · ${h}/30 hashtag`};
+['cap_fb','cap_ig'].forEach(i=>$(i).addEventListener('input',hit));hit();
+$('frm').addEventListener('submit',()=>{$('kirim').disabled=true;$('kirim').textContent='Mengirim… mohon tunggu'});
+}
+</script>
+{% endblock %}

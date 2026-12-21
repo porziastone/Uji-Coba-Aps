@@ -1,0 +1,297 @@
+"""Otak AI Meja Inspirasi: analisa tren, 5 usulan konten, naskah video, dan suara AI.
+
+Semua lewat GetRun (getrun.id): satu kunci API, saldo Rupiah (bayar QRIS).
+Kunci API disimpan hanya di laptop (data/ai.json).
+"""
+import json
+import os
+import re
+import time
+import uuid
+
+import requests
+
+API = "https://getrun.id/v1"
+MODEL_AWAL = "claude/opus-5.5"
+MODEL_PILIHAN = [
+    ("claude/opus-5.5", "Claude Opus 5.5 (paling pintar)"),
+    ("claude/sonnet-5.5", "Claude Sonnet 5.5 (seimbang)"),
+    ("claude/haiku-5.5", "Claude Haiku 5.5 (paling hemat)"),
+]
+TTS_MODEL = "google/gemini-3-8-flash-tts"
+SUARA_AWAL = "Fola"
+
+BRAND_AWAL = {
+    "nama": "Studio Sanubari Container",
+    "tentang": "Studio Sanubari Container: studio desain & bangun dari kontainer. Setiap proyek dirancang arsitek, "
+               "diproduksi di workshop sendiri, lalu dikirim dan dipasang di lokasi klien.",
+    "produk": "Rumah kontainer, kafe/resto kontainer, kantor & modular box, booth usaha/UMKM, "
+              "kolam renang kontainer, glamping/homestay, kost kontainer. Konsultasi + gambar 3D gratis.",
+    "pasar": "Pemilik usaha kecil-menengah, pemilik lahan, keluarga muda, perusahaan butuh kantor proyek cepat, "
+             "area Jabodetabek dan seluruh Indonesia.",
+    "gaya": "Ramah, percaya diri, sederhana. Bahasa Indonesia santai tapi sopan. Suara seorang arsitek yang berbagi ilmu.",
+    "pantangan": "Jangan menjanjikan harga pasti. Jangan memakai foto AI sebagai portofolio. "
+                 "Jangan memakai ajakan pancingan seperti 'like jika setuju' atau 'tag 3 teman'.",
+    "kata_kunci": "rumah kontainer, kafe kontainer, kantor kontainer, modular box, container house, jasa kontainer Jakarta",
+    "hashtag": "#rumahkontainer #kafekontainer #kantorkontainer #containerhouse #studiosanubaricontainer",
+    "website": "sanubaricontainer.com",
+}
+
+PILAR = ["Ide usaha", "Edukasi arsitek", "Portofolio", "Di balik layar", "Interaksi"]
+ADEGAN = ["PEMBUKA", "MASALAH", "PENYEBAB", "SOLUSI", "AJAKAN"]
+
+
+class GagalAI(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- koneksi GetRun
+def _kepala(akses):
+    k = (akses or {}).get("api_key")
+    if not k:
+        raise GagalAI("Kunci API GetRun belum diisi. Buka menu Koneksi → bagian Kunci AI.")
+    return {"Authorization": f"Bearer {k}", "Content-Type": "application/json"}
+
+
+def _minta(metode, jalur, akses, **kw):
+    try:
+        r = requests.request(metode, API + jalur, headers={**_kepala(akses), **kw.pop("headers", {})},
+                             timeout=kw.pop("timeout", 300), **kw)
+    except requests.RequestException:
+        raise GagalAI("Tidak bisa menghubungi GetRun. Cek internet laptop.")
+    if r.status_code < 400:
+        try:
+            return r.json()
+        except ValueError:
+            raise GagalAI("Jawaban GetRun tidak terbaca. Coba lagi.")
+    try:
+        e = r.json().get("error", {})
+    except ValueError:
+        e = {}
+    kode = e.get("code") or e.get("type") or ""
+    pesan = {
+        401: "Kunci API GetRun salah atau sudah dihapus. Periksa di menu Koneksi.",
+        402: "Saldo GetRun tidak cukup. Isi saldo di getrun.id (bisa QRIS).",
+        404: "Model AI tidak ditemukan di GetRun. Pilih model lain di menu Koneksi.",
+        409: "Model AI sedang offline di GetRun. Coba lagi nanti atau pilih model lain di menu Koneksi.",
+        429: "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
+    }.get(r.status_code)
+    if not pesan:
+        pesan = f"GetRun menolak permintaan ({r.status_code} {kode}): {e.get('message', '')}".strip()
+        if r.status_code >= 500:
+            pesan = "Layanan GetRun/AI sedang bermasalah. Coba lagi beberapa menit lagi."
+    raise GagalAI(pesan)
+
+
+def saldo(akses):
+    """Sisa saldo GetRun dalam Rupiah."""
+    return _minta("GET", "/balance", akses, timeout=30).get("available", 0)
+
+
+def tes_kunci(akses):
+    s = saldo(akses)
+    _ngobrol(akses, "Balas satu kata: siap", 20)  # memastikan modelnya bisa dipakai
+    return s
+
+
+def _ngobrol(akses, tugas, max_tokens=8000):
+    """Satu permintaan teks. Mengembalikan (teks, biaya_rupiah)."""
+    j = _minta("POST", "/chat/completions", akses, json={
+        "model": akses.get("model") or MODEL_AWAL,
+        "messages": [{"role": "user", "content": tugas}],
+        "max_tokens": min(max_tokens, 16000),
+    })
+    try:
+        teks = j["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        raise GagalAI("Jawaban AI kosong. Coba lagi.")
+    return teks.strip(), float((j.get("getrun") or {}).get("price_idr") or 0)
+
+
+def _json(akses, tugas, contoh, max_tokens=12000):
+    """Minta jawaban berbentuk JSON; dicoba sekali lagi bila tidak terbaca. Mengembalikan (data, biaya)."""
+    perintah = (tugas + "\n\nBalas HANYA dengan JSON yang valid (tanpa penjelasan, tanpa ```), "
+                f"mengikuti bentuk contoh ini:\n{json.dumps(contoh, ensure_ascii=False)}")
+    total = 0.0
+    for _ in range(2):
+        teks, b = _ngobrol(akses, perintah, max_tokens)
+        total += b
+        m = re.search(r"\{.*\}", teks, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0)), total
+            except ValueError:
+                pass
+        perintah += "\n\nPERHATIAN: jawaban sebelumnya bukan JSON yang valid. Ulangi, hanya JSON."
+    raise GagalAI("Jawaban AI tidak terbaca. Coba tekan tombolnya sekali lagi.")
+
+
+def _brand_teks(b):
+    return "\n".join(f"- {k.replace('_', ' ').title()}: {v}" for k, v in b.items() if v)
+
+
+# ---------------------------------------------------------------- riset & usulan
+def riset(akses, brand, tanggal, arahan=""):
+    """Analisa tren yang bisa dikaitkan dengan produk brand. Mengembalikan (teks, biaya)."""
+    nama = brand.get("nama") or "bisnis ini"
+    tugas = (
+        f"Hari ini {tanggal}. Anda peneliti konten media sosial di Indonesia untuk bisnis berikut:\n{_brand_teks(brand)}\n\n"
+        "Berdasarkan pengetahuan Anda, rangkum hal yang sedang atau akan ramai dan bisa dikaitkan dengan produk di atas: "
+        "tren usaha dan gaya hidup, tren hunian, kantor dan tempat usaha, desain & arsitektur, isu biaya bangun/renovasi, "
+        "musim/cuaca saat ini di Indonesia, dan format konten yang disukai di Instagram/Facebook/Reels. "
+        "Pilih yang benar-benar nyambung dengan produk di atas.\n"
+        + (f"Arahan khusus dari pemilik: {arahan}\n" if arahan else "")
+        + "\nTulis dalam bahasa Indonesia sederhana: 5-8 poin tren. Setiap poin: apa trennya dan kenapa relevan untuk "
+        f"{nama}. Jangan membahas hari besar/libur kecuali diminta. Jangan mengarang angka statistik atau nama sumber."
+    )
+    return _ngobrol(akses, tugas, 4000)
+
+
+_CONTOH_USULAN = {
+    "judul": "judul singkat ide konten",
+    "pilar": "salah satu dari: " + " / ".join(PILAR),
+    "format": "salah satu dari: Foto tunggal / Carousel / Reels / Gambar konsep AI",
+    "ide": "penjelasan ide 2-3 kalimat",
+    "saran_foto": "foto/video apa yang perlu disiapkan pemilik",
+    "cap_fb": "caption Facebook lengkap",
+    "cap_ig": "caption Instagram lengkap dengan 3-5 hashtag",
+    "alt_text": "deskripsi gambar 1 kalimat",
+    "jam": "19.00",
+    "alasan": "kenapa ide ini cocok sekarang",
+}
+
+_ATURAN = (
+    "Aturan menulis caption:\n"
+    "- Baris pertama caption memuat kata kunci utama (untuk pencarian IG/FB/Google) dan langsung menarik.\n"
+    "- Caption Facebook boleh lebih panjang dan bercerita; akhiri dengan ajakan konsultasi + website.\n"
+    "- Caption Instagram lebih ringkas, maksimal 1.500 karakter, diakhiri 3-5 hashtag relevan (pakai hashtag brand).\n"
+    "- Jangan memakai pancingan interaksi (like jika, tag teman, share agar). Ajak berdiskusi dengan pertanyaan tulus.\n"
+    "- Jangan menyebut harga pasti. Portofolio wajib foto proyek asli; gambar AI hanya untuk konsep dan harus disebut konsep.\n"
+    "- saran_foto: jelaskan foto/video apa yang perlu disiapkan pemilik (boleh foto proyek lama).\n"
+    "- alt_text: deskripsi gambar 1 kalimat berbahasa Indonesia yang memuat kata kunci.\n"
+    "- jam: saran jam posting WIB, misalnya 19.00.\n"
+    "- alasan: 1-2 kalimat kenapa ide ini cocok sekarang (kaitkan dengan tren)."
+)
+
+_KUNCI_USULAN = list(_CONTOH_USULAN)
+
+
+def _rapikan_usulan(x):
+    if not isinstance(x, dict):
+        return None
+    x = {k: str(x.get(k, "") or "").strip() for k in _KUNCI_USULAN}
+    if not (x["judul"] and x["cap_fb"]):
+        return None
+    if x["pilar"] not in PILAR:
+        cari = x["pilar"].lower()
+        x["pilar"] = next((p for p in PILAR if cari and (p.lower() in cari or cari in p.lower())), "Ide usaha")
+    x["format"] = x["format"] or "Foto tunggal"
+    x["jam"] = x["jam"] or "19.00"
+    if not x["cap_ig"]:
+        x["cap_ig"] = x["cap_fb"]
+    return x
+
+
+def usulan(akses, brand, tanggal, teks_riset, catatan_lalu, judul_lalu, arahan=""):
+    """Buat 5 usulan konten. Mengembalikan (daftar_usulan, biaya)."""
+    tugas = (
+        f"Hari ini {tanggal}. Anda ahli strategi konten untuk bisnis ini:\n{_brand_teks(brand)}\n\n"
+        f"Catatan tren:\n{teks_riset}\n\n"
+        f"Tujuan utama: membuat Facebook dan Instagram {brand.get('nama') or 'bisnis ini'} hidup dan aktif dengan ide "
+        "KREATIF yang menghubungkan produk di atas dengan tren (contoh: produk dipakai untuk kafe, kantor, atau rumah "
+        "yang sedang tren). "
+        "Bukan konten hari besar.\n\n"
+        f"Buat tepat 5 usulan konten, masing-masing dari pilar berbeda: {', '.join(PILAR)}.\n\n{_ATURAN}\n"
+        + (f"\nArahan khusus dari pemilik: {arahan}\n" if arahan else "")
+        + (f"\nCatatan pemilik untuk usulan sebelumnya (perhatikan!):\n{catatan_lalu}\n" if catatan_lalu else "")
+        + (f"\nJudul yang sudah pernah diusulkan (jangan diulang):\n{judul_lalu}\n" if judul_lalu else "")
+    )
+    data, b = _json(akses, tugas, {"usulan": [_CONTOH_USULAN]})
+    hasil = [u for u in (_rapikan_usulan(x) for x in data.get("usulan", [])) if u][:5]
+    if not hasil:
+        raise GagalAI("AI tidak menghasilkan usulan yang lengkap. Coba lagi.")
+    return hasil, b
+
+
+def revisi(akses, brand, lama, catatan):
+    """Perbaiki satu usulan sesuai catatan pemilik. Mengembalikan (usulan_baru, biaya)."""
+    tugas = (
+        f"Bisnis:\n{_brand_teks(brand)}\n\nIni usulan konten sebelumnya (JSON):\n"
+        f"{json.dumps(lama, ensure_ascii=False)}\n\nCatatan revisi dari pemilik:\n{catatan}\n\n"
+        f"Perbaiki usulan itu sesuai catatan. Pertahankan bagian yang tidak dikomentari.\n\n{_ATURAN}"
+    )
+    data, b = _json(akses, tugas, _CONTOH_USULAN, 6000)
+    x = _rapikan_usulan(data)
+    if not x:
+        raise GagalAI("Revisi AI tidak lengkap. Coba lagi.")
+    return x, b
+
+
+# ---------------------------------------------------------------- video
+def naskah(akses, brand, ide):
+    """Tulis naskah Reels 5 adegan dari satu usulan konten. Mengembalikan (naskah, biaya)."""
+    tugas = (
+        f"Bisnis:\n{_brand_teks(brand)}\n\nIde konten yang sudah disetujui pemilik (JSON):\n"
+        f"{json.dumps(ide, ensure_ascii=False)}\n\n"
+        "Tulis naskah video Reels vertikal berdurasi 45-70 detik, berbahasa Indonesia, dengan tepat 5 adegan berurutan: "
+        f"{', '.join(ADEGAN)}. Latar video adalah foto asli produk/proyek {brand.get('nama') or 'bisnis ini'}; "
+        "teks tampil di atasnya.\n"
+        "- judul: teks besar di layar, maksimal 40 karakter. Adegan PEMBUKA harus memancing rasa penasaran dalam 3 detik pertama.\n"
+        "- poin: 0-3 poin pendek yang muncul satu per satu, masing-masing maksimal 60 karakter.\n"
+        "- narasi: kalimat yang dibacakan pengisi suara untuk adegan itu, 15-35 kata, mengikuti gaya bahasa brand di atas, enak didengar. "
+        "Total narasi 110-170 kata. Tulis angka dengan huruf bila dibacakan (misalnya 'dua puluh feet').\n"
+        "- AJAKAN: ajak menghubungi/konsultasi sesuai layanan di data brand, sebut website. Tanpa pancingan like/tag/share.\n"
+        "- Jangan menyebut harga pasti."
+    )
+    contoh = {"judul_video": "judul untuk catatan", "adegan": [
+        {"jenis": j, "judul": "teks besar", "poin": ["poin 1", "poin 2"], "narasi": "kalimat narasi"} for j in ADEGAN[:2]]}
+    data, b = _json(akses, tugas, contoh, 6000)
+    adegan = []
+    for i, s in enumerate((data.get("adegan") or [])[:5]):
+        if not isinstance(s, dict) or not s.get("narasi"):
+            continue
+        adegan.append({"jenis": ADEGAN[i], "judul": str(s.get("judul", ""))[:60],
+                       "poin": [str(p) for p in (s.get("poin") or []) if str(p).strip()][:3],
+                       "narasi": str(s["narasi"])})
+    if len(adegan) < 5:
+        raise GagalAI("Naskah AI tidak lengkap (kurang dari 5 adegan). Coba lagi.")
+    return {"judul_video": str(data.get("judul_video") or ide.get("judul", "Video")), "adegan": adegan}, b
+
+
+def suara(akses, teks, folder):
+    """Ubah narasi menjadi suara AI (Gemini TTS lewat GetRun). Mengembalikan (nama_file, biaya)."""
+    tugas = _minta("POST", "/tasks", akses, headers={"Idempotency-Key": uuid.uuid4().hex}, json={
+        "model": TTS_MODEL,
+        "input": {
+            "speakers": [{"speaker_id": "Speaker 1", "voice_name": akses.get("suara") or SUARA_AWAL}],
+            "dialogue_turns": [{"speaker_id": "Speaker 1", "text": teks,
+                                "style": "Bahasa Indonesia, hangat dan percaya diri seperti ahli yang bercerita, tempo santai."}],
+            "temperature": 1,
+            "filler_words": False,
+        },
+    })
+    tid = tugas.get("id") or tugas.get("task_id")
+    if not tid:
+        raise GagalAI("GetRun tidak memberi nomor tugas suara. Coba lagi.")
+    for _ in range(90):  # tunggu maksimal ±4 menit
+        t = _minta("GET", f"/tasks/{tid}", akses, timeout=30)
+        st = t.get("status")
+        if st == "succeeded":
+            try:
+                url = t["output"]["urls"][0]
+            except (KeyError, IndexError, TypeError):
+                raise GagalAI("Suara selesai tetapi filenya tidak ditemukan.")
+            try:
+                isi = requests.get(url, timeout=120)
+                isi.raise_for_status()
+            except requests.RequestException:
+                raise GagalAI("Gagal mengunduh file suara. Cek internet lalu coba lagi.")
+            nama = f"ai_{uuid.uuid4().hex[:10]}.mp3"
+            with open(os.path.join(folder, nama), "wb") as f:
+                f.write(isi.content)
+            return nama, float((t.get("price") or {}).get("final") or 0)
+        if st in ("failed", "cancelled"):
+            e = t.get("error") or {}
+            raise GagalAI(f"Pembuatan suara gagal: {e.get('message') or e.get('code') or st}")
+        time.sleep(3)
+    raise GagalAI("Pembuatan suara terlalu lama. Coba lagi nanti.")

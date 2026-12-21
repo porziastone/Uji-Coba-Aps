@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meja Inspirasi Sanubari</title>
+<meta name="claude:search" content="Prototipe dashboard otomasi media sosial untuk usaha rumah kontainer: riset tren harian, lima usulan konten yang disetujui atau ditolak manusia, antrean terbit Facebook dan Instagram, inbox pesan, galeri foto proyek dan laporan engagement. Tampilan admin terang dengan sidebar dan kartu, mirip panel SaaS. Semua data adalah contoh.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eef6f8,#0b1a20);--panel:light-dark(#fff,#10242c);--soft:light-dark(#f5fafb,#14303a);
+--ink:light-dark(#0d2730,#e4f2f5);--mut:light-dark(#5a7380,#93adb7);--line:light-dark(#dcebef,#1f3f4a);
+--acc:light-dark(#0891a8,#3fd0e6);--accs:light-dark(#e0f5f8,#123a44);--hot:#ff6a3d;
+--ok:light-dark(#0f8a5f,#45d39a);--oks:light-dark(#e1f6ec,#123a2c);--warn:light-dark(#b26b00,#f5b74a);--warns:light-dark(#fff3dc,#3a2c10);
+--bad:light-dark(#c4314b,#ff7a8f);--bads:light-dark(#fde7eb,#3d1720);--fb:#1877f2;--ig:#d6249f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Plus Jakarta Sans",system-ui,sans-serif;overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h1{font-size:clamp(26px,3.4vw,36px);line-height:1.1;margin:.2em 0 .3em;letter-spacing:-.02em}
+h2{font-size:19px;margin:0 0 12px}
+h3{font-size:16px;margin:0 0 4px}
+p{margin:0 0 10px}
+.app{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh;gap:16px;padding:16px}
+aside{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:18px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:16px;height:calc(100vh - 32px);overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 8px 16px}
+.logo{width:40px;height:40px;border-radius:12px;background:var(--acc);display:grid;place-items:center;flex:none}
+.brand b{display:block;font-size:16px;color:var(--acc)}
+.brand small{font-size:12px;color:var(--mut)}
+.grp{font-size:12px;font-weight:700;color:var(--acc);margin:14px 10px 4px}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;color:var(--ink);text-decoration:none;font-weight:500;min-height:42px}
+.nav:hover{background:var(--soft)}
+.nav.on{background:var(--accs);color:var(--acc);font-weight:700;border:1px solid var(--line)}
+.nav svg{width:18px;height:18px;flex:none}
+.nav .n{margin-left:auto;background:var(--hot);color:#fff;font-size:12px;border-radius:99px;padding:0 7px;font-weight:700}
+.me{margin-top:auto;display:flex;gap:10px;align-items:center;padding:12px;background:var(--soft);border-radius:14px}
+.av{width:36px;height:36px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+.me small{display:block;color:var(--mut);font-size:12px}
+main{display:flex;flex-direction:column;gap:16px;min-width:0}
+.top{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.top .sp{flex:1}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;background:var(--panel)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--warn)}
+.dot.ok{background:var(--ok)}
+.ib{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;position:relative}
+.ib i{position:absolute;top:-5px;right:-5px;background:var(--hot);color:#fff;font-style:normal;font-size:11px;border-radius:99px;padding:0 6px;font-weight:700}
+.menu{display:none}
+.view{max-width:1100px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.hero{padding:26px 28px}
+.eyebrow{font-size:13px;font-weight:700;color:var(--acc)}
+.mut{color:var(--mut)}
+.sm{font-size:13px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.mc{display:flex;gap:14px;text-decoration:none;color:inherit;align-items:flex-start}
+.mc:hover{border-color:var(--acc)}
+.ic{width:40px;height:40px;border-radius:12px;background:var(--accs);color:var(--acc);display:grid;place-items:center;flex:none}
+.ic svg{width:20px;height:20px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:9px 14px;min-height:42px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:inherit}
+.btn:hover{border-color:var(--acc)}
+.btn.p{background:var(--acc);border-color:var(--acc);color:light-dark(#fff,#062026)}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:light-dark(#fff,#062016)}
+.btn.w{color:var(--warn);background:var(--warns);border-color:transparent}
+.btn.b{color:var(--bad);background:var(--bads);border-color:transparent}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px;background:var(--accs);color:var(--acc)}
+.tag.ok{background:var(--oks);color:var(--ok)}.tag.w{background:var(--warns);color:var(--warn)}.tag.b{background:var(--bads);color:var(--bad)}
+.tag.fb{background:#1877f21a;color:var(--fb)}.tag.ig{background:#d6249f1a;color:var(--ig)}
+.tag.g{background:var(--soft);color:var(--mut)}
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.st{background:var(--soft);border-radius:14px;padding:14px;border:1px solid var(--line)}
+.st b{font-size:28px;display:block;line-height:1.1}
+.st.hl{background:var(--accs);border-color:var(--acc)}
+.st.hl b{color:var(--acc)}
+.big{font-size:34px;font-weight:800;line-height:1.1}
+.prop{display:grid;grid-template-columns:200px minmax(0,1fr);gap:18px}
+.ph{border-radius:14px;overflow:hidden;background:var(--soft);aspect-ratio:4/5;position:relative}
+.ph svg,.ph img{width:100%;height:100%;display:block;object-fit:cover}
+.ph .cap{position:absolute;left:8px;bottom:8px;font-size:12px;background:#000a;color:#fff;border-radius:8px;padding:2px 8px}
+.tabs{display:inline-flex;background:var(--soft);border-radius:10px;padding:3px;gap:3px}
+.tabs button{border:0;background:none;border-radius:8px;padding:6px 12px;min-height:34px;font-weight:600;font-size:13px;color:var(--mut)}
+.tabs button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px #0002}
+.capt{white-space:pre-line;background:var(--soft);border-radius:12px;padding:12px 14px;font-size:14px;margin:10px 0}
+.hook{font-style:italic;color:var(--mut)}
+textarea,input[type=text],input[type=time],input[type=date],select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 12px;font-size:16px}
+textarea{min-height:70px;resize:vertical}
+label.f{display:block;font-size:13px;font-weight:600;margin:12px 0 5px}
+.err{color:var(--bad);font-size:13px;margin-top:4px}
+.flow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px}
+.flow span{border:1px solid var(--line);border-radius:99px;padding:3px 10px;background:var(--soft)}
+.flow span.on{background:var(--acc);color:light-dark(#fff,#062026);border-color:var(--acc)}
+.list>div{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.list>div:first-child{border-top:0}
+.bar{height:10px;background:var(--soft);border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc);border-radius:99px}
+.inbox{display:grid;grid-template-columns:300px minmax(0,1fr);gap:0;padding:0;overflow:hidden}
+.cl{border-right:1px solid var(--line);max-height:620px;overflow:auto}
+.ci{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:14px 16px}
+.ci.on{background:var(--accs)}
+.ci small{display:block;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat{display:flex;flex-direction:column;min-height:520px}
+.msgs{flex:1;padding:18px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+.m{max-width:78%;padding:10px 14px;border-radius:16px;background:var(--soft);font-size:14px}
+.m.me2{align-self:flex-end;background:var(--acc);color:light-dark(#fff,#062026)}
+.comp{border-top:1px solid var(--line);padding:14px;display:flex;flex-direction:column;gap:8px}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.gal .ph{aspect-ratio:1}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:22px;text-align:center;display:block;cursor:pointer}
+.drop:hover{border-color:var(--acc)}
+.chk>div{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line);align-items:flex-start}
+.chk>div:first-child{border-top:0}
+.num{width:28px;height:28px;border-radius:50%;background:var(--soft);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.num.ok{background:var(--ok);color:#fff}
+.note{font-size:13px;color:var(--mut);text-align:center}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:12px;font-weight:600;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.on{opacity:1}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);padding:22px;width:min(460px,calc(100vw - 32px))}
+dialog::backdrop{background:#0008}
+.notif{position:absolute;right:16px;top:70px;width:min(340px,calc(100vw - 32px));z-index:5;box-shadow:0 10px 30px #0003}
+@media(max-width:980px){.grid3{grid-template-columns:repeat(2,minmax(0,1fr))}.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:860px){.app{grid-template-columns:minmax(0,1fr);padding:10px}aside{position:fixed;inset:0 auto 0 0;width:280px;height:100vh;border-radius:0 20px 20px 0;z-index:8;transform:translateX(-105%);transition:transform .2s}aside.open{transform:none;box-shadow:0 0 0 100vmax #0006}.menu{display:grid}.prop{grid-template-columns:minmax(0,1fr)}.prop .ph{max-width:260px;aspect-ratio:1}.inbox{grid-template-columns:minmax(0,1fr)}.cl{border-right:0;max-height:260px}}
+@media(max-width:560px){.grid2,.grid3{grid-template-columns:minmax(0,1fr)}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{padding:20px}.card{padding:16px}.chip.t{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside id="side">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2"><rect x="2" y="7" width="20" height="11" rx="1"/><path d="M6 7v11M10 7v11M14 7v11M18 7v11"/></svg></div>
+    <div><b>Meja Inspirasi</b><small>Sanubari Container</small></div>
+  </div>
+  <nav id="nav"></nav>
+  <div class="me"><div class="av">S</div><div><b>Pemilik</b><small>Sanubari Group</small></div></div>
+</aside>
+<main>
+  <div class="top">
+    <button class="ib menu" id="menuBtn" aria-label="Buka menu"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <span class="chip t"><span class="dot"></span>Facebook: belum tersambung</span>
+    <span class="chip t"><span class="dot"></span>Instagram: belum tersambung</span>
+    <span class="sp"></span>
+    <span class="chip">Mode prototipe · contoh data</span>
+    <button class="ib" id="bell" aria-label="Notifikasi"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg><i id="bellN">3</i></button>
+  </div>
+  <div class="card notif" id="notif" hidden></div>
+  <div class="view" id="view"></div>
+</main>
+</div>
+<dialog id="dlg"></dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const I={
+home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+brand:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
+riset:'<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+usulan:'<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h5"/>',
+terbit:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+inbox:'<path d="M4 5h16v11H8l-4 4z"/>',
+foto:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 8"/>',
+lap:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+link:'<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>'};
+const ico=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>`;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ilustrasi foto proyek (pengganti foto asli) */
+const pal=[['#0f7c8f','#e9b44c'],['#c8553d','#2b4d59'],['#3d6b4f','#f2e3bc'],['#2b4d59','#e07a5f'],['#7a8b99','#f4d35e'],['#e9b44c','#264653'],['#264653','#9ad1d4'],['#a44a3f','#f6ecd2']];
+function art(i){const [c,s]=pal[i%pal.length];let r='';for(let x=40;x<360;x+=14)r+=`<path d="M${x} 150V300" stroke="#0002" stroke-width="5"/>`;
+return `<svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice"><rect width="400" height="400" fill="${s}"/><circle cx="320" cy="80" r="40" fill="#fff6"/><rect y="300" width="400" height="100" fill="#0003"/><rect x="30" y="140" width="340" height="165" fill="${c}"/>${r}<rect x="30" y="132" width="340" height="12" fill="#0004"/><rect x="70" y="180" width="110" height="70" fill="#cfe9ef" stroke="#2228" stroke-width="5"/><rect x="230" y="190" width="60" height="112" fill="#3a2a1a"/>${i%2?'<rect x="60" y="100" width="150" height="34" fill="#1d3557"/><path d="M60 117h150M110 100v34M160 100v34" stroke="#fff5"/>':''}</svg>`;}
+
+const photos=[
+{t:'Rumah kontainer 2 lantai, Bekasi'},{t:'Kafe kontainer, Tangerang Selatan'},{t:'Kantor proyek, Cikarang'},{t:'Rumah kontainer + panel surya'},
+{t:'Interior ruang tamu kontainer'},{t:'Booth kontainer mini market'},{t:'Proses las di workshop Marunda'},{t:'Kolam renang kontainer'}].map((p,i)=>({...p,id:'f'+i}));
+const ph=id=>{const p=photos.find(x=>x.id===id)||photos[0];return p.url?`<img src="${p.url}" alt="${esc(p.t)}">`:art(+p.id.slice(1)||0)};
+
+const S={
+props:[
+{id:1,pil:'Edukasi',fmt:'Carousel 5 slide',foto:'f3',st:'menunggu',v:1,
+ judul:'3 Hal yang Wajib Dicek Sebelum Pesan Rumah Kontainer',
+ hook:'Banyak yang menyesal karena lupa 3 hal ini.',
+ fb:'Rumah kontainer itu cepat dibangun, tapi jangan buru-buru pesan.\n\nCek 3 hal ini dulu:\n1. Ketebalan plat dan anti karat\n2. Insulasi atap dan dinding (biar tidak panas)\n3. Rencana pondasi dan akses truk ke lokasi\n\nMau konsultasi gratis + gambar 3D? Kirim pesan ke kami.',
+ ig:'Mau rumah kontainer? Cek 3 hal ini dulu ✔\n1 · Plat & anti karat\n2 · Insulasi biar adem\n3 · Pondasi & akses truk\n\nKonsultasi + gambar 3D gratis, DM kami.',
+ tag:'#rumahkontainer #containerhouse #rumahminimalis #sanubaricontainer',
+ riset:'Topik "rumah kontainer panas" naik di pencarian minggu ini.'},
+{id:2,pil:'Portofolio',fmt:'Reels 30 detik',foto:'f1',st:'menunggu',v:1,
+ judul:'Dari Kontainer Bekas Jadi Kafe dalam 45 Hari',
+ hook:'Ini kafe, bukan bangunan bata.',
+ fb:'Proyek kafe kontainer di Tangerang Selatan selesai dalam 45 hari, dari gambar 3D sampai buka.\n\nUkuran 2 × 20 feet, dengan bar terbuka dan area duduk di atap.\n\nPunya rencana buka usaha kuliner? Kami bantu dari desain sampai pemasangan.',
+ ig:'45 hari: dari kontainer jadi kafe ☕\n2 × 20ft · bar terbuka · rooftop\n\nRencana buka usaha? DM "KAFE" untuk konsultasi.',
+ tag:'#kafekontainer #containercafe #usahakuliner #bisniskafe #sanubaricontainer',
+ riset:'Tren "buka kafe 2027" mulai naik menjelang tahun baru.'},
+{id:3,pil:'Di balik layar',fmt:'Foto tunggal',foto:'f6',st:'menunggu',v:1,
+ judul:'Seperti Ini Proses Modifikasi di Workshop Kami',
+ hook:'Setiap sambungan las dicek dua kali.',
+ fb:'Banyak yang tanya: bagaimana kontainer diubah jadi rumah?\n\nIni suasana workshop kami di Marunda. Potong, las, anti karat, insulasi, baru masuk interior. Setiap sambungan dicek dua kali sebelum dikirim.\n\nMau lihat langsung? Silakan jadwalkan kunjungan, Senin–Jumat 08.00–17.00.',
+ ig:'Di balik setiap rumah kontainer 🔧\nPotong · las · anti karat · insulasi · interior\n\nMau mampir ke workshop? DM untuk jadwal kunjungan.',
+ tag:'#workshop #containermodification #rumahkontainer #sanubaricontainer',
+ riset:'Konten "proses" kompetitor mendapat komentar paling banyak.'},
+{id:4,pil:'Promo',fmt:'Foto tunggal',foto:'f2',st:'menunggu',v:1,
+ judul:'Kantor Proyek Siap Pakai, Bisa Dipindah Antar Lokasi',
+ hook:'Proyek pindah, kantornya ikut pindah.',
+ fb:'Kantor proyek kontainer: sudah ada listrik, AC, meja kerja, dan toilet. Begitu proyek selesai, tinggal diangkut ke lokasi berikutnya.\n\nCocok untuk kontraktor dan developer. Tanyakan penawaran harga lewat pesan.',
+ ig:'Kantor proyek yang ikut pindah 🚚\nListrik · AC · toilet · siap pakai\n\nKontraktor & developer, DM untuk penawaran.',
+ tag:'#kantorkontainer #officecontainer #kontraktor #sanubaricontainer',
+ riset:'Awal tahun = banyak proyek konstruksi baru dimulai.'},
+{id:5,pil:'Edukasi',fmt:'Carousel 4 slide',foto:'f4',st:'menunggu',v:1,
+ judul:'Rumah Kontainer Panas? Ini Cara Kami Membuatnya Adem',
+ hook:'Masalah nomor satu yang paling sering ditanyakan.',
+ fb:'Pertanyaan paling sering: "Kontainer kan besi, pasti panas?"\n\nJawabannya ada di insulasi. Kami pakai lapisan peredam panas di dinding dan atap, ventilasi silang, dan kanopi. Hasilnya, suhu dalam ruangan jauh lebih nyaman.\n\nPunya pertanyaan lain? Tulis di kolom komentar.',
+ ig:'"Kontainer pasti panas?" 🤔\nTidak, kalau insulasinya benar:\n· peredam panas dinding & atap\n· ventilasi silang\n· kanopi\n\nTanya apa saja di komentar 👇',
+ tag:'#rumahkontainer #tipsrumah #insulasi #sanubaricontainer',
+ riset:'Kata kunci "kontainer panas" paling banyak muncul di komentar kompetitor.'}],
+queue:[{judul:'Rumah Kontainer + Panel Surya: Hemat Listrik Bulanan',foto:'f3',pl:['fb','ig'],tgl:'2026-12-17',jam:'19:00',st:'terkirim'}],
+chats:[
+{id:1,ch:'ig',n:'rina.kopi',jam:'09.12',lead:false,sisa:'21 jam',m:[['u','Halo kak, kafe kontainer 2 × 20 feet kira-kira berapa ya?']],ai:'Halo Kak Rina, terima kasih sudah menghubungi Sanubari Container 🙏 Harga kafe 2 × 20 feet tergantung desain dan isian interiornya. Boleh kami tahu lokasi dan rencana konsepnya? Kami bisa buatkan gambar 3D dan penawaran gratis.'},
+{id:2,ch:'fb',n:'Budi Hartono',jam:'08.40',lead:true,sisa:'20 jam',m:[['u','Pak, untuk rumah tinggal 1 lantai 2 kamar bisa? Lokasi Depok.'],['a','Bisa, Pak Budi. Boleh kami minta ukuran lahannya?'],['u','Lahan 8 × 12 meter.']],ai:'Lahan 8 × 12 m cukup untuk rumah 2 kamar dari 2 kontainer 40 feet, Pak. Kami bisa jadwalkan konsultasi gratis dan survei lokasi di Depok. Hari apa yang Bapak bisa?'},
+{id:3,ch:'fb',n:'CV Maju Konstruksi',jam:'Kemarin',lead:true,sisa:'Lewat 24 jam',m:[['u','Minta penawaran kantor proyek 3 unit untuk proyek di Karawang.']],ai:''},
+{id:4,ch:'ig',n:'arsitek.dimas',jam:'Kemarin',lead:false,sisa:'4 jam',m:[['u','Keren proyeknya! Boleh repost di akun saya?']],ai:'Terima kasih banyak! Silakan repost, mohon cantumkan tag @sanubaricontainer ya 🙌'}],
+strat:{nama:'Sanubari Container',produk:'Rumah kontainer, kafe kontainer, kantor proyek, modifikasi kontainer, panel surya',target:'Pemilik rumah muda, pemilik usaha kafe & UMKM, kontraktor dan developer di Jabodetabek',unggul:'Lebih hemat dari bangunan bata, bisa dipindah, selesai 1–3 bulan, konsultasi & gambar 3D gratis',tone:'Ramah, jelas, meyakinkan, pakai bahasa sehari-hari',larang:'Jangan menjanjikan harga pasti di postingan, jangan klaim izin bangunan secara mutlak',jam:'06:00',per:'5'},
+cur:1,tab:{},notes:{}
+};
+
+const nav=[['home','Ringkasan'],['g','Alur harian'],['riset','Riset & Analisa'],['usulan','Usulan Konten'],['terbit','Jadwal Terbit'],['inbox','Inbox Pesan'],['lap','Laporan'],['g','Pengaturan'],['brand','Strategi Brand'],['foto','Galeri Foto'],['link','Koneksi FB & IG']];
+const key={home:'ringkasan',riset:'riset',usulan:'usulan',terbit:'jadwal',inbox:'inbox',lap:'laporan',brand:'strategi',foto:'galeri',link:'koneksi'};
+const $=s=>document.querySelector(s);
+const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2200)};
+const cnt=s=>S.props.filter(p=>p.st===s).length;
+const unread=()=>S.chats.filter(c=>c.m.at(-1)[0]==='u').length;
+
+function drawNav(){const h=location.hash.slice(1)||'ringkasan';
+$('#nav').innerHTML=nav.map(([k,t])=>k==='g'?`<div class="grp">${t}</div>`:
+`<a class="nav ${key[k]===h?'on':''}" href="#${key[k]}">${ico(k)}${t}${k==='usulan'&&cnt('menunggu')?`<span class="n">${cnt('menunggu')}</span>`:''}${k==='inbox'&&unread()?`<span class="n">${unread()}</span>`:''}</a>`).join('');}
+
+const stTag={menunggu:'<span class="tag w">Menunggu persetujuan</span>',disetujui:'<span class="tag ok">Disetujui</span>',revisi:'<span class="tag w">Sedang direvisi AI</span>',ditolak:'<span class="tag b">Ditolak</span>',terjadwal:'<span class="tag">Terjadwal</span>',terkirim:'<span class="tag ok">Terkirim</span>'};
+const pl=a=>a.map(x=>x==='fb'?'<span class="tag fb">Facebook</span>':'<span class="tag ig">Instagram</span>').join(' ');
+
+const V={
+ringkasan(){const m=cnt('menunggu');return `
+<div class="card hero"><div class="eyebrow">Jumat, 18 Desember 2026</div><h1>Selamat pagi. ${m?`Ada ${m} usulan konten menunggu keputusan Anda.`:'Semua usulan hari ini sudah diputuskan.'}</h1>
+<p class="mut">Riset tren selesai jam 06.00. Tidak ada yang terbit ke Facebook atau Instagram tanpa persetujuan Anda.</p>
+<div class="row" style="margin-top:14px"><a class="btn p" href="#usulan">Tinjau usulan</a><a class="btn" href="#inbox">Balas pesan (${unread()})</a></div></div>
+<div class="card"><h2>Alur hari ini</h2><div class="steps">
+${[['Riset tren','1 laporan','riset'],['Usulan AI',S.props.length+' konten','usulan'],['Menunggu Anda',m+' konten','usulan',1],['Terjadwal',S.queue.filter(q=>q.st==='terjadwal').length+' posting','jadwal'],['Terkirim',S.queue.filter(q=>q.st==='terkirim').length+' posting','jadwal']].map(([a,b,h,hl])=>`<a href="#${h}" class="st ${hl&&m?'hl':''}" style="text-decoration:none;color:inherit"><span class="sm mut">${a}</span><b>${b.split(' ')[0]}</b><span class="sm mut">${b.split(' ').slice(1).join(' ')}</span></a>`).join('')}
+</div></div>
+<div class="grid2">${[['usulan','Usulan Konten','5 ide per hari: judul, caption FB & IG, hashtag, dan foto proyek'],['inbox','Inbox Pesan','Messenger dan DM Instagram dalam satu tempat, dibantu draf balasan AI'],['riset','Riset & Analisa','Tren pencarian, kompetitor, dan peluang topik setiap pagi'],['jadwal','Jadwal Terbit','Antrean posting yang sudah disetujui ke Facebook dan Instagram'],['laporan','Laporan','Konten mana yang mendatangkan pertanyaan harga dan calon pembeli'],['galeri','Galeri Foto','Foto proyek asli yang dipakai AI untuk setiap konten']].map(([h,t,d])=>{const k=Object.keys(key).find(x=>key[x]===h);return `<a class="card mc" href="#${h}"><span class="ic">${ico(k)}</span><span><h3>${t} →</h3><span class="sm mut">${d}</span></span></a>`}).join('')}</div>`},
+
+riset(){return `
+<div class="card hero"><div class="eyebrow">Riset & Analisa · laporan 18 Desember 2026</div><h1>Orang sedang mencari ide usaha kafe dan cara agar rumah kontainer tidak panas</h1>
+<p class="mut">Dirangkum dari tren pencarian, komentar di akun kompetitor, dan performa posting Anda minggu lalu.</p>
+<div class="row"><span class="tag">Otomatis tiap hari ${S.strat.jam} WIB</span><button class="btn" id="runR">Jalankan analisa sekarang</button></div></div>
+<div class="grid3">${[
+['Kafe kontainer untuk usaha 2027','Naik tajam','Menjelang tahun baru, banyak orang mencari ide usaha. 3 dari 5 kompetitor memposting kafe minggu ini.','Tinggi'],
+['Rumah kontainer panas?','Naik','Pertanyaan paling sering di komentar kompetitor dan di inbox Anda (4 kali minggu ini).','Tinggi'],
+['Kantor proyek awal tahun','Stabil','Proyek konstruksi baru biasanya dimulai Januari. Cocok menyasar kontraktor.','Sedang']].map(([t,s,d,p])=>`<div class="card"><div class="row" style="margin-bottom:8px"><span class="tag ${s==='Stabil'?'g':'ok'}">${s}</span><span class="tag w">Peluang ${p.toLowerCase()}</span></div><h3>${t}</h3><p class="sm mut">${d}</p></div>`).join('')}</div>
+<div class="card"><h2>Kata kunci yang paling banyak dicari</h2>${[['rumah kontainer',100],['kafe kontainer',82],['harga rumah kontainer',74],['container house minimalis',51],['kantor kontainer',38]].map(([k,v])=>`<div style="display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr) 40px;gap:12px;align-items:center;margin:10px 0"><span class="sm">${k}</span><div class="bar"><i style="width:${v}%"></i></div><span class="sm mut">${v}</span></div>`).join('')}<p class="sm mut" style="margin-top:10px">Skala 0–100, relatif terhadap kata kunci teratas.</p></div>
+<div class="grid2"><div class="card"><h2>Hashtag calon</h2><div class="row">${['#rumahkontainer','#kafekontainer','#containerhouse','#usahakuliner','#rumahminimalis','#kantorkontainer'].map(h=>`<span class="tag">${h}</span>`).join('')}</div></div>
+<div class="card" style="background:var(--warns);border-color:transparent"><h2 style="color:var(--warn)">Catatan risiko</h2><p class="sm">Hindari menyebut harga pasti di postingan, dan jangan mengklaim "tanpa izin bangunan" secara mutlak, karena aturan PBG berbeda di tiap daerah. Data kompetitor terbatas pada akun publik.</p></div></div>`},
+
+usulan(){const p=S.props.find(x=>x.id===S.cur)||S.props[0];const tab=S.tab[p.id]||'fb';return `
+<div class="card hero"><div class="eyebrow">Usulan Konten · Gerbang persetujuan</div><h1>5 usulan siap ditinjau</h1>
+<p class="mut">Pilih Setujui, Revisi, atau Tolak. Revisi dan tolak wajib diberi catatan, karena catatan itulah yang membuat AI makin paham selera Anda.</p>
+<div class="flow"><span>Draf</span>→<span class="on">Menunggu persetujuan</span>→<span>Disetujui</span>→<span>Terjadwal</span>→<span>Terkirim</span></div></div>
+<div class="row">${S.props.map((x,i)=>`<button class="btn ${x.id===p.id?'p':''}" data-pick="${x.id}">${i+1}. ${x.st==='menunggu'?'●':x.st==='ditolak'?'✕':x.st==='revisi'?'↻':'✓'}</button>`).join('')}</div>
+<div class="card prop">
+ <div><div class="ph">${ph(p.foto)}<span class="cap">Foto dari galeri</span></div>
+  <button class="btn" style="width:100%;margin-top:8px" data-ganti="${p.id}">Ganti foto</button></div>
+ <div>
+  <div class="row" style="justify-content:space-between"><div class="row"><span class="tag g">${p.pil}</span><span class="tag g">${p.fmt}</span>${stTag[p.st]}${p.v>1?`<span class="tag">Versi ${p.v}</span>`:''}</div><span class="sm mut">${S.props.indexOf(p)+1} / 5</span></div>
+  <h2 style="margin-top:10px;font-size:22px">${p.judul}</h2>
+  <p class="hook">"${p.hook}"</p>
+  <div class="tabs"><button data-tab="fb" class="${tab==='fb'?'on':''}">Caption Facebook</button><button data-tab="ig" class="${tab==='ig'?'on':''}">Caption Instagram</button></div>
+  <div class="capt" id="capt">${esc(p[tab])}</div>
+  <p class="sm" style="color:var(--acc)">${p.tag}</p>
+  <p class="sm mut">Alasan AI: ${p.riset}</p>
+  ${p.st==='menunggu'?`
+  <label class="f" for="note${p.id}">Catatan (wajib untuk revisi atau tolak)</label>
+  <textarea id="note${p.id}" placeholder="Contoh: bahasanya terlalu formal, tambahkan info lokasi workshop">${esc(S.notes[p.id]||'')}</textarea>
+  <div class="err" id="err"></div>
+  <div class="row" style="margin-top:12px"><button class="btn ok" data-act="setuju">✓ Setujui</button><button class="btn w" data-act="revisi">↻ Revisi</button><button class="btn b" data-act="tolak">✕ Tolak</button><button class="btn" data-act="salin">Salin caption</button></div>`:
+  p.st==='revisi'?`<p class="capt">AI sedang menulis ulang sesuai catatan Anda…</p>`:
+  p.st==='ditolak'?`<p class="capt">Ditolak. Alasan disimpan: "${esc(p.alasan||'')}"</p><button class="btn" data-act="kembali">Kembalikan ke antrean</button>`:
+  `<p class="capt" style="background:var(--oks);color:var(--ok)">Disetujui dan masuk Jadwal Terbit.</p><a class="btn" href="#jadwal">Lihat jadwal →</a>`}
+ </div></div>
+<p class="note">Isi di atas adalah contoh. Setelah tersambung, AI menulis usulan baru setiap pagi.</p>`},
+
+jadwal(){const q=S.queue;return `
+<div class="card hero"><div class="eyebrow">Jadwal Terbit · Gerbang cek akhir</div><h1>${q.filter(x=>x.st==='terjadwal').length} posting terjadwal</h1>
+<p class="mut">Hanya konten yang sudah Anda setujui yang masuk ke sini. Anda masih bisa mengubah jam atau mengirim sekarang.</p></div>
+<div class="card list">${q.length?q.slice().reverse().map((x,i)=>{const j=q.length-1-i;return `<div><div class="ph" style="width:64px;aspect-ratio:1;flex:none">${ph(x.foto)}</div>
+<div style="flex:1;min-width:180px"><b>${x.judul}</b><div class="row sm mut" style="margin-top:4px">${pl(x.pl)} · ${x.tgl.split('-').reverse().join('/')} ${x.jam} WIB</div></div>
+${stTag[x.st]}${x.st==='terjadwal'?`<button class="btn" data-kirim="${j}">Kirim sekarang</button><button class="btn b" data-batal="${j}">Batalkan</button>`:''}</div>`}).join(''):'<p class="mut">Belum ada.</p>'}</div>
+<div class="card"><h2>Grup Facebook</h2><p class="sm mut">Meta tidak mengizinkan aplikasi memposting ke Grup. Untuk Grup, pakai tombol Salin caption di Usulan Konten, lalu tempel manual.</p></div>`},
+
+inbox(){const c=S.chats.find(x=>x.id===S.cur2)||S.chats[0];S.cur2=c.id;const lewat=c.sisa.startsWith('Lewat');return `
+<div class="card hero"><div class="eyebrow">Inbox Pesan</div><h1>${unread()} pesan menunggu balasan</h1><p class="mut">Messenger Facebook dan DM Instagram dalam satu tempat. AI menyiapkan draf, dan Anda yang menekan Kirim.</p></div>
+<div class="card inbox"><div class="cl">${S.chats.map(x=>`<button class="ci ${x.id===c.id?'on':''}" data-chat="${x.id}"><div class="row" style="justify-content:space-between"><b>${esc(x.n)}</b><span class="sm mut">${x.jam}</span></div><div class="row" style="margin:4px 0">${pl([x.ch])}${x.lead?'<span class="tag ok">Calon pembeli</span>':''}${x.m.at(-1)[0]==='u'?'<span class="tag w">Belum dibalas</span>':''}</div><small>${esc(x.m.at(-1)[1])}</small></button>`).join('')}</div>
+<div class="chat"><div class="row" style="padding:14px 18px;border-bottom:1px solid var(--line);justify-content:space-between"><b>${esc(c.n)}</b><div class="row"><span class="tag ${lewat?'b':'g'}">Batas balas: ${c.sisa}</span><button class="btn" data-lead="${c.id}">${c.lead?'✓ Calon pembeli':'Tandai calon pembeli'}</button></div></div>
+<div class="msgs">${c.m.map(([w,t])=>`<div class="m ${w==='a'?'me2':''}">${esc(t)}</div>`).join('')}</div>
+<div class="comp">${lewat?`<p class="sm" style="color:var(--bad)">Sudah lewat 24 jam. Aturan Meta tidak mengizinkan balasan dari aplikasi. Hubungi lewat telepon atau WhatsApp.</p>`:`
+<label class="sm mut" for="reply">Draf balasan AI (silakan diubah)</label><textarea id="reply">${esc(c.ai)}</textarea><div class="row"><button class="btn p" data-send="${c.id}">Kirim</button></div>`}</div></div></div>`},
+
+laporan(){const rows=[['Rumah Kontainer + Panel Surya',2840,61,6],['Kafe Kontainer Cikarang',2210,48,4],['Tips Pondasi Kontainer',1530,22,1],['Behind the scene workshop',1180,35,0],['Promo konsultasi gratis',960,12,2]];const mx=2840;return `
+<div class="card hero"><div class="eyebrow">Laporan · 30 hari terakhir</div><h1>Konten portofolio mendatangkan 2 kali lebih banyak pertanyaan harga daripada konten promo</h1><p class="mut">Hasil ini dikirim balik ke riset, jadi usulan berikutnya makin tepat sasaran.</p></div>
+<div class="grid4">${[['Posting terkirim','18','+4 dari bulan lalu'],['Jangkauan','24.6 rb','+31%'],['Pesan masuk','41','+12'],['Calon pembeli','13','+5']].map(([a,b,c])=>`<div class="card"><span class="sm mut">${a}</span><div class="big">${b}</div><span class="sm" style="color:var(--ok)">${c}</span></div>`).join('')}</div>
+<div class="card"><h2>Per konten: jangkauan dan calon pembeli</h2>${rows.map(([t,r,e,l])=>`<div style="margin:14px 0"><div class="row" style="justify-content:space-between"><span class="sm"><b>${t}</b></span><span class="sm mut">${r.toLocaleString('id')} jangkauan · ${e} interaksi · <b style="color:var(--ok)">${l} calon pembeli</b></span></div><div class="bar" style="margin-top:6px"><i style="width:${r/mx*100}%"></i></div></div>`).join('')}</div>
+<div class="grid3">${[['Tingkat persetujuan','78%','dari usulan AI Anda setujui'],['Rata-rata revisi','0,4','kali per konten'],['Konsistensi jadwal','92%','posting terbit tepat waktu']].map(([a,b,c])=>`<div class="card"><span class="sm mut">${a}</span><div class="big">${b}</div><span class="sm mut">${c}</span></div>`).join('')}</div>
+<p class="note">Semua angka di halaman ini adalah contoh tampilan.</p>`},
+
+strategi(){const s=S.strat;const f=(k,l,t)=>`<label class="f" for="s_${k}">${l}</label>${t?`<textarea id="s_${k}">${esc(s[k])}</textarea>`:`<input type="text" id="s_${k}" value="${esc(s[k])}">`}`;return `
+<div class="card hero"><div class="eyebrow">Strategi Brand</div><h1>Ajari AI soal Sanubari Container</h1><p class="mut">Cukup isi sekali. AI memakai ini setiap kali meriset dan menulis usulan.</p></div>
+<div class="card"><div class="grid2"><div>${f('nama','Nama usaha')}${f('produk','Produk dan layanan',1)}${f('target','Target pembeli',1)}</div><div>${f('unggul','Keunggulan utama',1)}${f('tone','Gaya bahasa')}${f('larang','Hal yang tidak boleh ditulis',1)}</div></div>
+<div class="grid2"><div><label class="f" for="s_jam">Jam analisa otomatis (WIB)</label><input type="time" id="s_jam" value="${s.jam}"></div><div><label class="f" for="s_per">Jumlah usulan per hari</label><select id="s_per">${[3,5,7].map(n=>`<option ${s.per==n?'selected':''}>${n}</option>`).join('')}</select></div></div>
+<div class="row" style="margin-top:16px"><button class="btn p" id="saveS">Simpan strategi</button></div></div>`},
+
+galeri(){return `
+<div class="card hero"><div class="eyebrow">Galeri Foto Proyek</div><h1>${photos.length} foto siap dipakai</h1><p class="mut">Upload foto proyek asli. AI memilih foto yang paling cocok untuk setiap usulan, dan Anda tetap bisa menggantinya.</p></div>
+<label class="card drop" for="up"><b>+ Upload foto proyek</b><br><span class="sm mut">Klik di sini atau tarik foto ke sini (JPG/PNG)</span><input type="file" id="up" accept="image/*" multiple hidden></label>
+<div class="gal">${photos.map(p=>`<div><div class="ph">${ph(p.id)}</div><p class="sm" style="margin-top:6px">${esc(p.t)}</p></div>`).join('')}</div>
+<p class="note">Gambar ilustrasi di atas hanyalah pengganti foto. Foto yang Anda upload di prototipe ini hanya tampil di layar Anda dan belum disimpan.</p>`},
+
+koneksi(){const st=[['Buat akun Meta for Developers','Gratis, pakai akun Facebook Anda.'],['Pastikan Instagram @sanubaricontainer adalah akun Bisnis','Lalu hubungkan ke Page Facebook sanubarigroup.'],['Buat App Meta dan beri izin ke Page dan Instagram','Saya pandu klik demi klik.'],['Tempel kunci akses di sini','Kunci disimpan di server Anda, tidak ditampilkan lagi.'],['Tes kirim','Satu posting uji, lalu dihapus.']];return `
+<div class="card hero"><div class="eyebrow">Koneksi FB & IG</div><h1>Belum tersambung</h1><p class="mut">Di prototipe ini belum ada yang tersambung. Langkah di bawah ini dikerjakan saat aplikasi sungguhan siap, dan saya akan memandu setiap langkahnya.</p></div>
+<div class="grid2"><div class="card"><div class="row" style="justify-content:space-between"><h2>Facebook Page</h2><span class="tag w">Belum</span></div><p class="sm mut">facebook.com/sanubarigroup</p><p class="sm">Bisa: posting dan jadwal, balas Messenger, statistik.<br>Tidak bisa: posting ke Grup (salin manual).</p></div>
+<div class="card"><div class="row" style="justify-content:space-between"><h2>Instagram</h2><span class="tag w">Belum</span></div><p class="sm mut">@sanubaricontainer</p><p class="sm">Bisa: posting foto, carousel, dan Reels, balas DM dan komentar, statistik.<br>Syarat: akun Bisnis, dan setiap posting wajib ada foto atau video.</p></div></div>
+<div class="card chk">${st.map(([a,b],i)=>`<div><span class="num">${i+1}</span><div><b>${a}</b><div class="sm mut">${b}</div></div></div>`).join('')}</div>`}
+};
+
+function render(){const h=location.hash.slice(1);const k=V[h]?h:'ringkasan';$('#view').innerHTML=V[k]();drawNav();$('#bellN').textContent=cnt('menunggu')+unread();$('#bellN').hidden=!(cnt('menunggu')+unread());$('#side').classList.remove('open');save();}
+function go(){window.scrollTo(0,0);render()}
+
+function approve(p){const d=$('#dlg');const t=new Date(2026,11,19);const tgl=`2026-12-${String(19+S.queue.filter(q=>q.st==='terjadwal').length).padStart(2,'0')}`;
+d.innerHTML=`<h2>Jadwalkan posting</h2><p class="sm mut">${p.judul}</p><label class="f">Terbit ke</label><div class="row"><label class="row sm"><input type="checkbox" id="pfb" checked> Facebook</label><label class="row sm"><input type="checkbox" id="pig" checked> Instagram</label></div>
+<div class="grid2"><div><label class="f" for="dtg">Tanggal</label><input type="date" id="dtg" value="${tgl}"></div><div><label class="f" for="djm">Jam</label><input type="time" id="djm" value="19:00"></div></div>
+<p class="sm mut" style="margin-top:8px">Saran AI: jam 19.00 paling banyak interaksi untuk akun Anda.</p><div class="err" id="derr"></div>
+<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" id="dno">Batal</button><button class="btn p" id="dok">Setujui & jadwalkan</button></div>`;
+d.showModal();$('#dno').onclick=()=>d.close();$('#dok').onclick=()=>{const a=[];if($('#pfb').checked)a.push('fb');if($('#pig').checked)a.push('ig');if(!a.length){$('#derr').textContent='Pilih minimal satu.';return}
+p.st='disetujui';S.queue.push({judul:p.judul,foto:p.foto,pl:a,tgl:$('#dtg').value,jam:$('#djm').value,st:'terjadwal'});d.close();toast('Disetujui dan dijadwalkan');next();};}
+function next(){const n=S.props.find(x=>x.st==='menunggu');if(n)S.cur=n.id;render()}
+function pickPhoto(p){const d=$('#dlg');d.innerHTML=`<h2>Pilih foto</h2><div class="gal" style="grid-template-columns:repeat(3,minmax(0,1fr))">${photos.map(f=>`<button class="ph" style="border:3px solid ${f.id===p.foto?'var(--acc)':'transparent'};padding:0;aspect-ratio:1" data-f="${f.id}" aria-label="${esc(f.t)}">${ph(f.id)}</button>`).join('')}</div><div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn" id="dno">Tutup</button></div>`;
+d.showModal();$('#dno').onclick=()=>d.close();d.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{p.foto=b.dataset.f;d.close();render()});}
+
+document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t)return;const d=t.dataset;
+if(t.id==='menuBtn')$('#side').classList.add('open');
+if(t.id==='bell'){const n=$('#notif');n.hidden=!n.hidden;n.innerHTML=`<h3>Notifikasi</h3><div class="list sm">${cnt('menunggu')?`<div><a href="#usulan">${cnt('menunggu')} usulan konten menunggu persetujuan</a></div>`:''}${unread()?`<div><a href="#inbox">${unread()} pesan belum dibalas</a></div>`:''}<div class="mut">Riset tren 18 Des selesai 06.00</div></div>`;}
+else if(!t.closest('#notif'))$('#notif').hidden=true;
+if(d.pick){S.cur=+d.pick;render()}
+if(d.tab){S.tab[S.cur]=d.tab;render()}
+if(d.ganti)pickPhoto(S.props.find(x=>x.id==d.ganti));
+if(d.act){const p=S.props.find(x=>x.id===S.cur);const note=($('#note'+p.id)||{}).value?.trim()||'';
+ if(d.act==='setuju')approve(p);
+ if(d.act==='salin'){const tab=S.tab[p.id]||'fb';navigator.clipboard?.writeText(p[tab]+'\n\n'+p.tag).then(()=>toast('Caption disalin'),()=>toast('Tidak bisa menyalin di sini'))}
+ if(d.act==='revisi'||d.act==='tolak'){if(!note){$('#err').textContent='Tulis catatan dulu, supaya AI tahu apa yang harus diperbaiki.';$('#note'+p.id).focus();return}
+  delete S.notes[p.id];
+  if(d.act==='tolak'){p.st='ditolak';p.alasan=note;toast('Ditolak, alasan disimpan');next()}
+  else{p.st='revisi';render();setTimeout(()=>{p.st='menunggu';p.v++;p.hook=p.hook.replace(/\.$/,'')+' (sudah direvisi).';render();toast('Versi baru siap ditinjau')},1800)}}
+ if(d.act==='kembali'){p.st='menunggu';render()}}
+if(d.kirim){S.queue[+d.kirim].st='terkirim';toast('Terkirim (simulasi)');render()}
+if(d.batal){S.queue.splice(+d.batal,1);toast('Dibatalkan');render()}
+if(d.chat){S.cur2=+d.chat;render()}
+if(d.lead){const c=S.chats.find(x=>x.id==d.lead);c.lead=!c.lead;render()}
+if(d.send){const c=S.chats.find(x=>x.id==d.send);const v=$('#reply').value.trim();if(!v)return;c.m.push(['a',v]);c.ai='';toast('Terkirim (simulasi)');render()}
+if(t.id==='runR')toast('Analisa berjalan… (di prototipe hanya simulasi)');
+if(t.id==='saveS'){for(const k in S.strat){const el=$('#s_'+k);if(el)S.strat[k]=el.value}toast('Strategi disimpan');save()}
+});
+document.addEventListener('input',e=>{if(e.target.id?.startsWith('note'))S.notes[e.target.id.slice(4)]=e.target.value});
+document.addEventListener('change',e=>{if(e.target.id==='up'){[...e.target.files].forEach(f=>photos.unshift({id:'u'+photos.length+Date.now(),t:f.name,url:URL.createObjectURL(f)}));toast(e.target.files.length+' foto ditambahkan');render()}});
+const gal=e=>{if(location.hash==='#galeri'&&e.dataTransfer?.files.length){e.preventDefault();if(e.type==='drop'){[...e.dataTransfer.files].filter(f=>f.type.startsWith('image/')).forEach(f=>photos.unshift({id:'u'+Date.now()+f.name,t:f.name,url:URL.createObjectURL(f)}));render()}}};
+addEventListener('dragover',e=>{if(location.hash==='#galeri')e.preventDefault()});addEventListener('drop',gal);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#side').classList.remove('open')});
+$('#side').addEventListener('click',e=>{if(e.target===$('#side'))return});
+document.addEventListener('pointerdown',e=>{const s=$('#side');if(s.classList.contains('open')&&!s.contains(e.target)&&e.target.id!=='menuBtn')s.classList.remove('open')});
+
+function save(){}
+const h=window.claude?.hot;
+h?.snapshot(()=>({props:S.props,queue:S.queue,chats:S.chats,strat:S.strat,cur:S.cur,cur2:S.cur2,tab:S.tab,notes:S.notes}));
+const start=d=>{if(d&&d.props)Object.assign(S,d);S.props.forEach(p=>{if(p.st==='revisi')p.st='menunggu'});render()};
+addEventListener('hashchange',go);
+h?.ready?h.ready(start):start(h?.data??{});
+}
+</script>
+</body>
+</html>

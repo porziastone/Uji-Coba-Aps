@@ -1,0 +1,92 @@
+{% extends "base.html" %}{% block judul %}Usulan konten{% endblock %}
+{% block isi %}
+<form class="card" method="post" action="/usulan/buat" id="frmBuat">
+  <div class="eyebrow">Usulan konten AI</div>
+  <h1>5 ide konten untuk hari ini</h1>
+  <p class="mut">AI merangkum tren yang relevan, lalu menghubungkannya dengan produk {{nama_brand}}. Anda yang memutuskan: setujui, minta revisi, atau tolak. Punya info tren terbaru? Tulis di arahan tema supaya ide makin kekinian.</p>
+  {% if not ada_ai %}
+  <div class="flash w">Kunci AI belum diisi. <a href="/koneksi#ai">Isi di menu Koneksi</a> dulu.</div>
+  {% else %}
+  <label class="f" for="arahan">Arahan tema <span class="mut sm">(boleh dikosongkan)</span></label>
+  <input type="text" id="arahan" name="arahan" maxlength="500" placeholder="Contoh: fokus kantor proyek untuk kontraktor, atau ide usaha musim hujan">
+  <label class="chk" style="margin-top:6px"><input type="checkbox" name="riset_baru"> Riset ulang dari awal <span class="mut sm">(biasanya tidak perlu; riset hari ini dipakai ulang supaya hemat)</span></label>
+  <div class="row" style="margin-top:10px">
+    <button class="btn p" id="btnBuat">Buat 5 usulan</button>
+    <div class="wait"><span class="spin"></span>AI sedang menganalisa dan menulis… biasanya 1–2 menit. Jangan tutup halaman ini.</div>
+  </div>
+  {% endif %}
+  <p class="hint">Biaya AI bulan ini: <b>Rp {{'{:,.0f}'.format(biaya).replace(',','.')}}</b> (dari tagihan GetRun). Riwayat lengkap ada di getrun.id.</p>
+</form>
+
+{% for u in daftar %}{% set x=u.x %}
+<div class="card prop {{u.status}}" id="u{{u.id}}">
+  <div class="row" style="justify-content:space-between">
+    <div class="row"><span class="tag">{{x.pilar}}</span><span class="tag w">{{x.format}}</span><span class="sm mut">{{u.tanggal|tgl}} · saran jam {{x.jam}} WIB</span></div>
+    {% if u.status=='disetujui' %}<span class="tag ok">Disetujui ✓</span>{% else %}<span class="tag">Menunggu keputusan</span>{% endif %}
+  </div>
+  <h2 style="margin-top:10px">{{x.judul}}</h2>
+  <p>{{x.ide}}</p>
+  <p class="sm"><b>Foto/video yang perlu disiapkan:</b> {{x.saran_foto}}</p>
+  <p class="sm mut"><b>Kenapa sekarang:</b> {{x.alasan}}</p>
+  {% if u.catatan %}<p class="sm mut"><b>Catatan revisi terakhir:</b> {{u.catatan}}</p>{% endif %}
+
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" aria-selected="true" data-t="fb{{u.id}}">Caption Facebook</button>
+    <button type="button" role="tab" aria-selected="false" data-t="ig{{u.id}}">Caption Instagram</button>
+    <button type="button" role="tab" aria-selected="false" data-t="alt{{u.id}}">Teks alt (SEO)</button>
+  </div>
+  <div class="cap" id="fb{{u.id}}">{{x.cap_fb}}</div>
+  <div class="cap" id="ig{{u.id}}" hidden>{{x.cap_ig}}</div>
+  <div class="cap" id="alt{{u.id}}" hidden>{{x.alt_text}}</div>
+  <div class="row"><button type="button" class="btn salin" data-u="{{u.id}}">Salin teks yang tampil</button></div>
+
+  <div class="row" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
+    {% if u.status=='disetujui' %}
+      <a class="btn p" href="/posting/baru?usulan={{u.id}}">Pakai untuk posting →</a>
+      <form method="post" action="/video/naskah" class="vidForm"><input type="hidden" name="usulan_id" value="{{u.id}}"><button class="btn">🎬 Jadikan video Reels</button>
+        <span class="wait"><span class="spin"></span>Menulis naskah…</span></form>
+      <form method="post" action="/usulan/{{u.id}}/kembalikan"><button class="btn">Batalkan persetujuan</button></form>
+    {% else %}
+      <form method="post" action="/usulan/{{u.id}}/setujui"><button class="btn p">✓ Setujui</button></form>
+    {% endif %}
+  </div>
+  <details class="act"><summary class="btn">✎ Revisi / ✕ Tolak</summary>
+    <form method="post" class="aiForm" style="margin-top:10px">
+      <label class="f" for="c{{u.id}}">Catatan untuk AI <span class="mut sm">(wajib)</span></label>
+      <textarea id="c{{u.id}}" name="catatan" style="min-height:80px" placeholder="Contoh: caption terlalu panjang, tonjolkan workshop kita, jangan bahas harga"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="btn p" formaction="/usulan/{{u.id}}/revisi">Revisi dengan catatan ini</button>
+        <button class="btn b" formaction="/usulan/{{u.id}}/tolak">Tolak</button>
+        <div class="wait"><span class="spin"></span>AI sedang merevisi…</div>
+      </div>
+    </form>
+  </details>
+</div>
+{% else %}
+<div class="card"><p class="mut">Belum ada usulan. {% if ada_ai %}Tekan “Buat 5 usulan” di atas.{% endif %}</p></div>
+{% endfor %}
+{% if ditolak %}<p class="sm mut">{{ditolak}} usulan ditolak disembunyikan. Catatannya tetap dipakai AI sebagai masukan.</p>{% endif %}
+
+<script>
+{
+document.querySelectorAll('.tabs').forEach(tb=>tb.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  tb.querySelectorAll('button').forEach(x=>{x.setAttribute('aria-selected',x===b);document.getElementById(x.dataset.t).hidden=x!==b});
+}));
+document.querySelectorAll('.salin').forEach(b=>b.addEventListener('click',async()=>{
+  const card=b.closest('.prop');const t=[...card.querySelectorAll('.cap')].find(c=>!c.hidden).textContent;
+  try{await navigator.clipboard.writeText(t);b.textContent='Tersalin ✓'}catch{b.textContent='Gagal menyalin, blok teksnya manual'}
+  setTimeout(()=>b.textContent='Salin teks yang tampil',2000);
+}));
+const sibuk=f=>f.addEventListener('submit',e=>{f.classList.add('busy');f.querySelectorAll('button').forEach(x=>x.disabled=true)});
+const fb=document.getElementById('frmBuat');if(fb)sibuk(fb);
+document.querySelectorAll('.vidForm').forEach(sibuk);
+document.querySelectorAll('.aiForm').forEach(f=>f.addEventListener('submit',e=>{
+  const a=(e.submitter||{}).formAction||'';
+  if(!f.catatan.value.trim()){e.preventDefault();alert('Tulis catatan dulu supaya AI tahu apa yang perlu diubah.');f.catatan.focus();return}
+  if(a.endsWith('/revisi')){f.classList.add('busy')}
+  setTimeout(()=>f.querySelectorAll('button').forEach(x=>x.disabled=true));
+}));
+}
+</script>
+{% endblock %}

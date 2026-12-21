@@ -1,0 +1,2 @@
+<span class="row">{% if p.ke_fb %}<span class="tag fb">Facebook</span>{% endif %}{% if p.ke_ig %}<span class="tag ig">Instagram</span>{% endif %}
+{% if p.status=='terkirim' %}<span class="tag ok">Terkirim</span>{% elif p.status=='terjadwal' %}<span class="tag">Terjadwal</span>{% elif p.status=='sebagian' %}<span class="tag w">Sebagian terkirim</span>{% elif p.status=='mengirim' %}<span class="tag w">Sedang dikirim…</span>{% else %}<span class="tag b">Gagal</span>{% endif %}</span>

@@ -1,0 +1,4 @@
+﻿{"version":"0.0.1","configurations":[
+ {"name":"meja","runtimeExecutable":"python","runtimeArgs":["meja-inspirasi/app.py","--tanpa-browser"],"port":8000},
+ {"name":"porzia","runtimeExecutable":"python","runtimeArgs":["meja-inspirasi/app.py","--tanpa-browser","--brand","porzia"],"port":8001}
+]}

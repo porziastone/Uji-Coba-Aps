@@ -1,0 +1,777 @@
+"""Meja Inspirasi Sanubari - versi laptop (tahap 1: koneksi FB & IG + posting manual).
+
+Jalankan dengan klik dua kali "Jalankan Meja Inspirasi.bat".
+Aplikasi hanya bisa dibuka dari laptop ini sendiri (http://127.0.0.1:8000).
+"""
+import datetime as dt
+import json
+import os
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+
+import requests
+from flask import (Flask, flash, g, redirect, render_template, request,
+                   send_from_directory, url_for)
+
+try:
+    from PIL import Image, ImageOps
+except ImportError:  # Pillow opsional
+    Image = None
+
+import ai
+import video as perakit
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+# Satu aplikasi untuk beberapa brand: "python app.py --brand porzia" memakai folder data-porzia
+_BR = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--brand"), "")
+DATA = os.path.join(BASE, f"data-{_BR}" if _BR else "data")
+FOTO = os.path.join(DATA, "foto")
+TMP = os.path.join(DATA, "sementara")
+SUARA = os.path.join(DATA, "suara")      # rekaman suara (VO)
+MUSIK = os.path.join(DATA, "musik")      # musik latar bebas royalti
+VIDEO = os.path.join(DATA, "video")      # hasil video
+for d in (DATA, FOTO, TMP, SUARA, MUSIK, VIDEO):
+    os.makedirs(d, exist_ok=True)
+CFG = os.path.join(DATA, "koneksi.json")
+AICFG = os.path.join(DATA, "ai.json")
+BRAND = os.path.join(DATA, "brand.json")
+DB = os.path.join(DATA, "meja.db")
+GRAPH = "https://graph.facebook.com/v23.0"
+PORT = 8000
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 60 * 1024 * 1024
+_sk = os.path.join(DATA, ".kunci")
+if not os.path.exists(_sk):
+    with open(_sk, "w") as f:
+        f.write(secrets.token_hex(32))
+app.secret_key = open(_sk).read().strip()
+
+
+# ---------------------------------------------------------------- data
+def db():
+    if "db" not in g:
+        g.db = sqlite3.connect(DB)
+        g.db.row_factory = sqlite3.Row
+    return g.db
+
+
+@app.teardown_appcontext
+def _tutup(_):
+    c = g.pop("db", None)
+    if c:
+        c.close()
+
+
+def siapkan_db():
+    c = sqlite3.connect(DB)
+    c.executescript("""
+    create table if not exists foto(id integer primary key, file text, judul text, dibuat text);
+    create table if not exists posting(id integer primary key, foto_id integer, cap_fb text, cap_ig text,
+      ke_fb integer, ke_ig integer, jadwal text, status text, hasil text, fb_id text, ig_id text, dibuat text);
+    create table if not exists riset(id integer primary key, tanggal text, arahan text, teks text, biaya real, dibuat text);
+    create table if not exists usulan(id integer primary key, riset_id integer, tanggal text, data text,
+      status text, catatan text, biaya real, dibuat text);
+    create table if not exists video(id integer primary key, usulan_id integer, naskah text, foto text, vo text,
+      musik text, status text, progres real, pesan text, file text, biaya real, dibuat text);
+    """)
+    c.commit()
+    c.close()
+
+
+def _baca(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _tulis(path, isi):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(isi, f, indent=1, ensure_ascii=False)
+
+
+def baca_cfg():
+    return _baca(CFG)
+
+
+def simpan_cfg(c):
+    _tulis(CFG, c)
+
+
+def baca_brand():
+    return {**ai.BRAND_AWAL, **_baca(BRAND)}
+
+
+def akses_ai():
+    """Pengaturan GetRun: api_key, model, suara."""
+    return _baca(AICFG)
+
+
+def kunci_ai():
+    return akses_ai().get("api_key", "")
+
+
+def sekarang():
+    return dt.datetime.now().strftime("%Y-%m-%dT%H:%M")
+
+
+# ---------------------------------------------------------------- Meta
+class GagalMeta(Exception):
+    pass
+
+
+def meta(metode, jalur, **kw):
+    try:
+        r = requests.request(metode, f"{GRAPH}/{jalur}", timeout=90, **kw)
+        j = r.json()
+    except Exception as e:
+        raise GagalMeta(f"Tidak bisa menghubungi Facebook ({e.__class__.__name__}). Cek internet laptop.")
+    if isinstance(j, dict) and "error" in j:
+        e = j["error"]
+        pesan = e.get("error_user_msg") or e.get("message", "Kesalahan tidak dikenal")
+        if e.get("code") == 190:
+            pesan += " → Kunci akses kedaluwarsa atau salah. Buka menu Koneksi dan sambungkan ulang."
+        elif e.get("code") in (10, 200):
+            pesan += " → Izin belum diberikan. Ulangi pembuatan kunci akses dan centang semua izin."
+        raise GagalMeta(pesan)
+    return j
+
+
+def siapkan_untuk_ig(path):
+    """IG hanya menerima JPEG dengan rasio 4:5 sampai 1,91:1. Foto di luar itu diberi tepi putih."""
+    if not Image:
+        return path
+    im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    w, h = im.size
+    if h / w > 1.25:
+        baru = Image.new("RGB", (int(h / 1.25), h), "white")
+        baru.paste(im, ((baru.width - w) // 2, 0))
+        im = baru
+    elif w / h > 1.91:
+        baru = Image.new("RGB", (w, int(w / 1.91)), "white")
+        baru.paste(im, (0, (baru.height - h) // 2))
+        im = baru
+    if max(im.size) > 2160:
+        im.thumbnail((2160, 2160))
+    out = os.path.join(TMP, uuid.uuid4().hex + ".jpg")
+    im.save(out, "JPEG", quality=90)
+    return out
+
+
+def terbitkan(pid):
+    """Kirim satu posting ke FB dan/atau IG. Mengembalikan (status, pesan)."""
+    c = sqlite3.connect(DB)
+    c.row_factory = sqlite3.Row
+    p = c.execute("select * from posting where id=?", (pid,)).fetchone()
+    f = c.execute("select * from foto where id=?", (p["foto_id"],)).fetchone()
+    cfg = baca_cfg()
+    tok, page, ig = cfg.get("page_token"), cfg.get("page_id"), cfg.get("ig_id")
+    hasil, ok, fb_id, ig_id = [], 0, p["fb_id"], p["ig_id"]
+    path = os.path.join(FOTO, f["file"]) if f else None
+    target = int(p["ke_fb"]) + int(p["ke_ig"])
+    if not tok:
+        hasil.append("Belum tersambung ke Facebook. Buka menu Koneksi.")
+    elif not path or not os.path.exists(path):
+        hasil.append("Foto tidak ditemukan di galeri.")
+    else:
+        # yang sudah terkirim sebelumnya tidak dikirim dua kali
+        ok += int(bool(p["ke_fb"] and fb_id)) + int(bool(p["ke_ig"] and ig_id))
+        if p["ke_fb"] and not fb_id:
+            try:
+                with open(path, "rb") as fh:
+                    j = meta("POST", f"{page}/photos", data={"caption": p["cap_fb"], "access_token": tok},
+                             files={"source": fh})
+                fb_id = j.get("post_id") or j.get("id")
+                hasil.append("Facebook: terkirim ✓")
+                ok += 1
+            except GagalMeta as e:
+                hasil.append(f"Facebook gagal: {e}")
+        if p["ke_ig"] and not ig_id:
+            if not ig:
+                hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
+            else:
+                tmp_id = None
+                try:
+                    jpg = siapkan_untuk_ig(path)
+                    # IG butuh alamat foto online: titipkan dulu sebagai foto tersembunyi di Page.
+                    with open(jpg, "rb") as fh:
+                        tmp_id = meta("POST", f"{page}/photos", data={"published": "false", "access_token": tok},
+                                      files={"source": fh})["id"]
+                    if jpg != path:
+                        os.remove(jpg)
+                    src = meta("GET", tmp_id, params={"fields": "images", "access_token": tok})["images"][0]["source"]
+                    wadah = meta("POST", f"{ig}/media",
+                                 data={"image_url": src, "caption": p["cap_ig"] or p["cap_fb"], "access_token": tok})["id"]
+                    for _ in range(20):
+                        st = meta("GET", wadah, params={"fields": "status_code", "access_token": tok}).get("status_code")
+                        if st == "FINISHED":
+                            break
+                        if st == "ERROR":
+                            raise GagalMeta("Instagram menolak foto ini (cek ukuran/format).")
+                        time.sleep(3)
+                    ig_id = meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"]
+                    hasil.append("Instagram: terkirim ✓")
+                    ok += 1
+                except GagalMeta as e:
+                    hasil.append(f"Instagram gagal: {e}")
+                finally:
+                    if tmp_id:
+                        try:
+                            meta("DELETE", tmp_id, params={"access_token": tok})
+                        except GagalMeta:
+                            pass
+    status = "terkirim" if ok == target else ("sebagian" if ok else "gagal")
+    c.execute("update posting set status=?, hasil=?, fb_id=?, ig_id=? where id=?",
+              (status, "\n".join(hasil), fb_id, ig_id, pid))
+    c.commit()
+    c.close()
+    return status, " · ".join(hasil)
+
+
+_kunci = threading.Lock()
+
+
+def penjadwal():
+    """Setiap 30 detik: kirim posting yang jadwalnya sudah tiba (laptop harus menyala)."""
+    while True:
+        try:
+            with _kunci:
+                c = sqlite3.connect(DB)
+                ids = [r[0] for r in c.execute(
+                    "select id from posting where status='terjadwal' and jadwal<=?", (sekarang(),))]
+                for i in ids:
+                    c.execute("update posting set status='mengirim' where id=?", (i,))
+                c.commit()
+                c.close()
+            for i in ids:
+                terbitkan(i)
+        except Exception as e:  # jangan sampai penjadwal mati
+            print("Penjadwal:", e)
+        time.sleep(30)
+
+
+# ---------------------------------------------------------------- halaman
+@app.context_processor
+def umum():
+    cfg = baca_cfg()
+    return {"cfg": cfg, "tersambung": bool(cfg.get("page_token")), "ada_ai": bool(kunci_ai()),
+            "nama_brand": baca_brand().get("nama") or "Brand saya"}
+
+
+@app.route("/")
+def ringkasan():
+    d = db()
+    hit = {s: d.execute("select count(*) from posting where status=?", (s,)).fetchone()[0]
+           for s in ("terjadwal", "terkirim", "gagal", "sebagian")}
+    akhir = d.execute("select p.*, f.file from posting p left join foto f on f.id=p.foto_id "
+                      "order by p.id desc limit 5").fetchall()
+    nfoto = d.execute("select count(*) from foto").fetchone()[0]
+    return render_template("ringkasan.html", hit=hit, akhir=akhir, nfoto=nfoto, hal="ringkasan")
+
+
+def simpan_foto(berkas):
+    simpan = []
+    for b in berkas:
+        if not b or not b.filename:
+            continue
+        ext = os.path.splitext(b.filename)[1].lower()
+        if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+            flash(f"{b.filename} dilewati: hanya JPG, PNG, atau WEBP.", "w")
+            continue
+        nama = uuid.uuid4().hex[:12] + ext
+        b.save(os.path.join(FOTO, nama))
+        judul = os.path.splitext(b.filename)[0][:80]
+        cur = db().execute("insert into foto(file,judul,dibuat) values(?,?,?)", (nama, judul, sekarang()))
+        simpan.append(cur.lastrowid)
+    db().commit()
+    return simpan
+
+
+@app.route("/galeri", methods=["GET", "POST"])
+def galeri():
+    if request.method == "POST":
+        n = len(simpan_foto(request.files.getlist("foto")))
+        if n:
+            flash(f"{n} foto ditambahkan ke galeri.", "ok")
+        return redirect(url_for("galeri"))
+    fotos = db().execute("select * from foto order by id desc").fetchall()
+    return render_template("galeri.html", fotos=fotos, hal="galeri")
+
+
+@app.post("/galeri/<int:fid>/hapus")
+def hapus_foto(fid):
+    d = db()
+    f = d.execute("select * from foto where id=?", (fid,)).fetchone()
+    dipakai = d.execute("select count(*) from posting where foto_id=? and status='terjadwal'", (fid,)).fetchone()[0]
+    if f and not dipakai:
+        try:
+            os.remove(os.path.join(FOTO, f["file"]))
+        except OSError:
+            pass
+        d.execute("delete from foto where id=?", (fid,))
+        d.commit()
+        flash("Foto dihapus.", "ok")
+    elif dipakai:
+        flash("Foto ini masih dipakai posting terjadwal.", "w")
+    return redirect(url_for("galeri"))
+
+
+@app.route("/foto/<path:nama>")
+def foto(nama):
+    return send_from_directory(FOTO, nama)
+
+
+@app.route("/posting/baru", methods=["GET", "POST"])
+def posting_baru():
+    d = db()
+    if request.method == "POST":
+        fm = request.form
+        fid = None
+        baru = simpan_foto([request.files.get("foto")])
+        if baru:
+            fid = baru[0]
+        elif fm.get("foto_id"):
+            fid = int(fm["foto_id"])
+        ke_fb, ke_ig = int("fb" in fm), int("ig" in fm)
+        cap_fb, cap_ig = fm.get("cap_fb", "").strip(), fm.get("cap_ig", "").strip()
+        salah = []
+        if not fid:
+            salah.append("Pilih atau upload satu foto.")
+        if not (ke_fb or ke_ig):
+            salah.append("Pilih minimal Facebook atau Instagram.")
+        if not cap_fb:
+            salah.append("Caption Facebook belum diisi.")
+        if len(cap_ig or cap_fb) > 2200:
+            salah.append("Caption Instagram maksimal 2.200 karakter.")
+        if (cap_ig or cap_fb).count("#") > 30:
+            salah.append("Instagram maksimal 30 hashtag.")
+        jadwal = sekarang() if fm.get("kapan") == "sekarang" else fm.get("jadwal", "")
+        if fm.get("kapan") != "sekarang" and (not jadwal or jadwal < sekarang()):
+            salah.append("Isi tanggal & jam jadwal yang belum lewat.")
+        if salah:
+            for s in salah:
+                flash(s, "b")
+            fotos = d.execute("select * from foto order by id desc").fetchall()
+            return render_template("posting.html", fotos=fotos, f=fm, hal="posting")
+        cur = d.execute("insert into posting(foto_id,cap_fb,cap_ig,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?)",
+                        (fid, cap_fb, cap_ig, ke_fb, ke_ig, jadwal,
+                         "mengirim" if fm.get("kapan") == "sekarang" else "terjadwal", sekarang()))
+        d.commit()
+        if fm.get("kapan") == "sekarang":
+            st, pesan = terbitkan(cur.lastrowid)
+            flash(pesan, "ok" if st == "terkirim" else "b")
+        else:
+            flash(f"Posting dijadwalkan {jadwal.replace('T', ' jam ')}. Biarkan laptop dan aplikasi menyala.", "ok")
+        return redirect(url_for("jadwal"))
+    fotos = d.execute("select * from foto order by id desc").fetchall()
+    awal = {"fb": 1, "ig": 1, "kapan": "sekarang"}
+    u = d.execute("select data from usulan where id=?", (request.args.get("usulan", 0, type=int),)).fetchone()
+    if u:
+        x = json.loads(u["data"])
+        awal.update(cap_fb=x["cap_fb"], cap_ig=x["cap_ig"], judul_usulan=x["judul"], saran_foto=x["saran_foto"])
+    return render_template("posting.html", fotos=fotos, f=awal, hal="posting")
+
+
+@app.route("/jadwal")
+def jadwal():
+    rows = db().execute("select p.*, f.file from posting p left join foto f on f.id=p.foto_id "
+                        "order by case status when 'terjadwal' then 0 else 1 end, jadwal desc").fetchall()
+    return render_template("jadwal.html", rows=rows, hal="jadwal")
+
+
+@app.post("/jadwal/<int:pid>/<aksi>")
+def aksi_jadwal(pid, aksi):
+    d = db()
+    if aksi == "kirim":
+        d.execute("update posting set status='mengirim' where id=? and status in ('terjadwal','gagal','sebagian')", (pid,))
+        d.commit()
+        st, pesan = terbitkan(pid)
+        flash(pesan, "ok" if st == "terkirim" else "b")
+    elif aksi == "batal":
+        d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (pid,))
+        d.commit()
+        flash("Posting dibatalkan.", "ok")
+    return redirect(url_for("jadwal"))
+
+
+@app.route("/koneksi", methods=["GET", "POST"])
+def koneksi():
+    cfg = baca_cfg()
+    info = None
+    if request.method == "POST":
+        fm = request.form
+        aksi = fm.get("aksi")
+        try:
+            if aksi == "sambung":
+                app_id, rahasia, tok = (fm.get(k, "").strip() for k in ("app_id", "app_secret", "token"))
+                if not (app_id and rahasia and tok):
+                    raise GagalMeta("Ketiga kolom wajib diisi.")
+                panjang = meta("GET", "oauth/access_token", params={
+                    "grant_type": "fb_exchange_token", "client_id": app_id,
+                    "client_secret": rahasia, "fb_exchange_token": tok})["access_token"]
+                pages = meta("GET", "me/accounts", params={
+                    "fields": "id,name,access_token,instagram_business_account{id,username}",
+                    "access_token": panjang}).get("data", [])
+                if not pages:
+                    raise GagalMeta("Tidak ada Page yang Anda kelola terbaca. Pastikan saat membuat kunci, Page Anda dicentang.")
+                cfg = {"pilihan": [{"id": p["id"], "name": p["name"], "token": p["access_token"],
+                                    "ig_id": (p.get("instagram_business_account") or {}).get("id"),
+                                    "ig_user": (p.get("instagram_business_account") or {}).get("username")}
+                                   for p in pages], "app_id": app_id}
+                kata = (baca_brand().get("nama") or "").lower().split()
+                pilih = next((p for p in cfg["pilihan"] if any(k in p["name"].lower() for k in kata if len(k) > 3)),
+                             cfg["pilihan"][0])
+                pakai_page(cfg, pilih["id"])
+                flash(f"Tersambung ke Page “{cfg['page_name']}”"
+                      + (f" dan Instagram @{cfg['ig_user']}." if cfg.get("ig_id") else
+                         ". Instagram belum terhubung ke Page ini."), "ok" if cfg.get("ig_id") else "w")
+            elif aksi == "pilih":
+                pakai_page(cfg, fm.get("page_id"))
+                flash(f"Sekarang memakai Page “{cfg['page_name']}”.", "ok")
+            elif aksi == "putus":
+                cfg = {}
+                simpan_cfg(cfg)
+                flash("Koneksi dihapus dari laptop ini.", "ok")
+            elif aksi == "kunci_ai":
+                lama = akses_ai()
+                k = fm.get("api_key", "").strip() or lama.get("api_key", "")
+                if not k.startswith("run_"):
+                    raise ai.GagalAI("Kunci API GetRun biasanya diawali run_live_… Periksa lagi salinannya.")
+                model = fm.get("model") if fm.get("model") in dict(ai.MODEL_PILIHAN) else ai.MODEL_AWAL
+                baru = {"api_key": k, "model": model, "suara": fm.get("suara", "").strip() or ai.SUARA_AWAL}
+                s = ai.tes_kunci(baru)
+                _tulis(AICFG, baru)
+                flash(f"Pengaturan AI tersimpan dan berfungsi ✓ Saldo GetRun: Rp {s:,.0f}".replace(",", "."), "ok")
+            elif aksi == "hapus_ai":
+                _tulis(AICFG, {})
+                flash("Kunci AI dihapus dari laptop ini.", "ok")
+            elif aksi == "tes_ai":
+                s = ai.tes_kunci(akses_ai())
+                flash(f"AI berfungsi ✓ Saldo GetRun: Rp {s:,.0f}".replace(",", "."), "ok")
+            elif aksi == "tes":
+                pg = meta("GET", cfg["page_id"], params={"fields": "name,followers_count,fan_count", "access_token": cfg["page_token"]})
+                info = {"fb": pg}
+                if cfg.get("ig_id"):
+                    info["ig"] = meta("GET", cfg["ig_id"], params={"fields": "username,followers_count,media_count", "access_token": cfg["page_token"]})
+                flash("Koneksi berfungsi ✓", "ok")
+        except (GagalMeta, ai.GagalAI) as e:
+            flash(str(e), "b")
+        if aksi != "tes":
+            return redirect(url_for("koneksi"))
+    return render_template("koneksi.html", info=info, hal="koneksi", akses=akses_ai(),
+                           model_pilihan=ai.MODEL_PILIHAN, model_awal=ai.MODEL_AWAL, suara_awal=ai.SUARA_AWAL)
+
+
+def pakai_page(cfg, page_id):
+    p = next(x for x in cfg["pilihan"] if x["id"] == page_id)
+    cfg.update(page_id=p["id"], page_name=p["name"], page_token=p["token"], ig_id=p["ig_id"], ig_user=p["ig_user"])
+    simpan_cfg(cfg)
+
+
+# ---------------------------------------------------------------- AI
+def hari_ini():
+    return dt.date.today().isoformat()
+
+
+def tgl_indo(iso):
+    bln = "Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember".split()
+    d = dt.date.fromisoformat(iso[:10])
+    hari = "Senin Selasa Rabu Kamis Jumat Sabtu Minggu".split()[d.weekday()]
+    return f"{hari}, {d.day} {bln[d.month - 1]} {d.year}"
+
+
+app.jinja_env.filters["tgl"] = tgl_indo
+
+
+def biaya_bulan_ini(d):
+    awal = hari_ini()[:7]
+    return sum(d.execute(f"select coalesce(sum(biaya),0) from {t} where dibuat like ?", (awal + "%",)).fetchone()[0]
+               for t in ("riset", "usulan", "video"))
+
+
+@app.route("/strategi", methods=["GET", "POST"])
+def strategi():
+    if request.method == "POST":
+        _tulis(BRAND, {k: request.form.get(k, "").strip() for k in ai.BRAND_AWAL})
+        flash("Strategi brand tersimpan. Usulan berikutnya memakai data ini.", "ok")
+        return redirect(url_for("strategi"))
+    return render_template("strategi.html", b=baca_brand(), hal="strategi")
+
+
+@app.route("/usulan")
+def usulan():
+    d = db()
+    rows = d.execute("select * from usulan where status!='ditolak' order by "
+                     "case status when 'baru' then 0 when 'disetujui' then 1 else 2 end, id desc limit 40").fetchall()
+    daftar = [dict(r) | {"x": json.loads(r["data"])} for r in rows]
+    return render_template("usulan.html", daftar=daftar, biaya=biaya_bulan_ini(d), hal="usulan",
+                           ditolak=d.execute("select count(*) from usulan where status='ditolak'").fetchone()[0])
+
+
+@app.post("/usulan/buat")
+def usulan_buat():
+    b = baca_brand()
+    if not (b.get("tentang") and b.get("produk")):
+        flash("Isi dulu menu Strategi brand (minimal 'Tentang brand' dan 'Produk'), supaya AI tahu bisnis ini.", "b")
+        return redirect(url_for("strategi"))
+    d = db()
+    arahan = request.form.get("arahan", "").strip()[:500]
+    tgl = tgl_indo(hari_ini())
+    try:
+        r = d.execute("select * from riset where tanggal=? and arahan=? order by id desc", (hari_ini(), arahan)).fetchone()
+        if r and "riset_baru" not in request.form:
+            rid, teks = r["id"], r["teks"]  # riset hari ini dipakai ulang supaya hemat
+        else:
+            teks, b = ai.riset(akses_ai(), baca_brand(), tgl, arahan)
+            rid = d.execute("insert into riset(tanggal,arahan,teks,biaya,dibuat) values(?,?,?,?,?)",
+                            (hari_ini(), arahan, teks, b, sekarang())).lastrowid
+            d.commit()
+        catatan = "\n".join(f"- [{x['status']}] {json.loads(x['data'])['judul']}: {x['catatan']}" for x in d.execute(
+            "select * from usulan where catatan!='' order by id desc limit 12"))
+        judul = "\n".join("- " + json.loads(x["data"])["judul"] for x in d.execute(
+            "select data from usulan order by id desc limit 40"))
+        hasil, b = ai.usulan(akses_ai(), baca_brand(), tgl, teks, catatan, judul, arahan)
+        for i, x in enumerate(hasil):
+            d.execute("insert into usulan(riset_id,tanggal,data,status,catatan,biaya,dibuat) values(?,?,?,?,?,?,?)",
+                      (rid, hari_ini(), json.dumps(x, ensure_ascii=False), "baru", "", b if i == 0 else 0, sekarang()))
+        d.commit()
+        flash(f"{len(hasil)} usulan baru siap ditinjau.", "ok")
+    except ai.GagalAI as e:
+        flash(str(e), "b")
+    return redirect(url_for("usulan"))
+
+
+@app.post("/usulan/<int:uid>/<aksi>")
+def usulan_aksi(uid, aksi):
+    d = db()
+    u = d.execute("select * from usulan where id=?", (uid,)).fetchone()
+    if not u:
+        return redirect(url_for("usulan"))
+    catatan = request.form.get("catatan", "").strip()[:1000]
+    if aksi in ("revisi", "tolak") and not catatan:
+        flash("Tulis catatan dulu supaya AI tahu apa yang perlu diubah.", "b")
+        return redirect(url_for("usulan") + f"#u{uid}")
+    if aksi == "setujui":
+        d.execute("update usulan set status='disetujui' where id=?", (uid,))
+        flash("Usulan disetujui. Klik “Pakai untuk posting” saat fotonya siap.", "ok")
+    elif aksi == "tolak":
+        d.execute("update usulan set status='ditolak', catatan=? where id=?", (catatan, uid))
+        flash("Usulan ditolak. Catatan Anda dipakai agar usulan berikutnya lebih pas.", "ok")
+    elif aksi == "revisi":
+        try:
+            baru, b = ai.revisi(akses_ai(), baca_brand(), json.loads(u["data"]), catatan)
+            d.execute("update usulan set data=?, status='baru', catatan=?, biaya=biaya+? where id=?",
+                      (json.dumps(baru, ensure_ascii=False), catatan, b, uid))
+            flash("Usulan sudah direvisi AI. Silakan tinjau lagi.", "ok")
+        except ai.GagalAI as e:
+            flash(str(e), "b")
+    elif aksi == "kembalikan":
+        d.execute("update usulan set status='baru' where id=?", (uid,))
+    d.commit()
+    return redirect(url_for("usulan") + f"#u{uid}")
+
+
+@app.route("/riset")
+def riset():
+    rows = db().execute("select * from riset order by id desc limit 20").fetchall()
+    return render_template("riset.html", rows=rows, hal="riset")
+
+
+# ---------------------------------------------------------------- video Reels
+AUDIO_OK = (".mp3", ".m4a", ".wav", ".aac", ".ogg", ".opus")
+
+
+def simpan_audio(berkas, folder):
+    if not berkas or not berkas.filename:
+        return None
+    ext = os.path.splitext(berkas.filename)[1].lower()
+    if ext not in AUDIO_OK:
+        flash(f"{berkas.filename} dilewati: hanya MP3, M4A, WAV, AAC, OGG.", "w")
+        return None
+    nama = (os.path.splitext(berkas.filename)[0][:40].replace(" ", "_") if folder == MUSIK else uuid.uuid4().hex[:12]) + ext
+    nama = "".join(ch for ch in nama if ch.isalnum() or ch in "._-") or uuid.uuid4().hex[:12] + ext
+    berkas.save(os.path.join(folder, nama))
+    return nama
+
+
+@app.route("/video")
+def video_daftar():
+    d = db()
+    vids = [dict(v) | {"n": json.loads(v["naskah"])} for v in d.execute("select * from video order by id desc limit 30")]
+    us = [dict(u) | {"x": json.loads(u["data"])} for u in d.execute(
+        "select * from usulan where status in ('disetujui','baru') order by status='disetujui' desc, id desc limit 30")]
+    return render_template("video.html", vids=vids, us=us, hal="video")
+
+
+@app.post("/video/naskah")
+def video_naskah():
+    d = db()
+    u = d.execute("select * from usulan where id=?", (request.form.get("usulan_id", 0, type=int),)).fetchone()
+    if not u:
+        flash("Pilih satu usulan dulu.", "b")
+        return redirect(url_for("video_daftar"))
+    try:
+        n, b = ai.naskah(akses_ai(), baca_brand(), json.loads(u["data"]))
+    except ai.GagalAI as e:
+        flash(str(e), "b")
+        return redirect(url_for("video_daftar"))
+    vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,dibuat) values(?,?,?,?,?,?,?)",
+                    (u["id"], json.dumps(n, ensure_ascii=False), "[]", "naskah", 0, b, sekarang())).lastrowid
+    d.commit()
+    flash("Naskah siap. Periksa teksnya, pilih foto, lalu tekan Rakit video.", "ok")
+    return redirect(url_for("video_edit", vid=vid))
+
+
+@app.route("/video/<int:vid>", methods=["GET", "POST"])
+def video_edit(vid):
+    d = db()
+    v = d.execute("select * from video where id=?", (vid,)).fetchone()
+    if not v:
+        return redirect(url_for("video_daftar"))
+    if request.method == "POST":
+        if v["status"] == "merakit":
+            flash("Video sedang dirakit, tunggu selesai dulu.", "w")
+            return redirect(url_for("video_edit", vid=vid))
+        fm = request.form
+        n = json.loads(v["naskah"])
+        n["judul_video"] = fm.get("judul_video", n["judul_video"]).strip()
+        for i, s in enumerate(n["adegan"]):
+            s["judul"] = fm.get(f"judul{i}", s["judul"]).strip()
+            s["poin"] = [p.strip() for p in fm.get(f"poin{i}", "\n".join(s["poin"])).splitlines() if p.strip()][:3]
+            s["narasi"] = fm.get(f"narasi{i}", s["narasi"]).strip() or s["narasi"]
+        foto = [int(x) for x in fm.getlist("foto")][:5]
+        vo = simpan_audio(request.files.get("vo"), SUARA) or (None if fm.get("hapus_vo") else v["vo"])
+        musik = simpan_audio(request.files.get("musik_baru"), MUSIK) or (
+            fm.get("musik") if fm.get("musik") in os.listdir(MUSIK) else None)
+        d.execute("update video set naskah=?, foto=?, vo=?, musik=? where id=?",
+                  (json.dumps(n, ensure_ascii=False), json.dumps(foto), vo, musik, vid))
+        d.commit()
+        if fm.get("aksi") == "suara_ai":
+            teks = " ".join(s["narasi"] for s in n["adegan"])
+            try:
+                nama, b = ai.suara(akses_ai(), teks, SUARA)
+                d.execute("update video set vo=?, biaya=coalesce(biaya,0)+? where id=?", (nama, b, vid))
+                d.commit()
+                flash(f"Suara AI siap (± Rp {b:,.0f}). Dengarkan dulu, lalu tekan Rakit video.".replace(",", "."), "ok")
+            except ai.GagalAI as e:
+                flash(str(e), "b")
+            return redirect(url_for("video_edit", vid=vid))
+        if fm.get("aksi") == "rakit":
+            if not foto:
+                flash("Pilih minimal 1 foto proyek sebagai latar video.", "b")
+                return redirect(url_for("video_edit", vid=vid))
+            d.execute("update video set status='merakit', progres=0, pesan='' where id=?", (vid,))
+            d.commit()
+            threading.Thread(target=rakit_video, args=(vid,), daemon=True).start()
+            flash("Video sedang dirakit. Biasanya 2–4 menit; halaman ini memperbarui sendiri.", "ok")
+        else:
+            flash("Perubahan tersimpan.", "ok")
+        return redirect(url_for("video_edit", vid=vid))
+    n = json.loads(v["naskah"])
+    vo_dur = perakit.durasi_audio(os.path.join(SUARA, v["vo"])) if v["vo"] else 0
+    durs = perakit.hitung_durasi(n["adegan"], vo_dur)
+    fotos = d.execute("select * from foto order by id desc").fetchall()
+    musiks = sorted(os.listdir(MUSIK))
+    return render_template("video_edit.html", v=v, n=n, durs=durs, total=sum(durs), vo_dur=vo_dur,
+                           pilih=json.loads(v["foto"] or "[]"), fotos=fotos, musiks=musiks, hal="video",
+                           label=perakit.LABEL)
+
+
+def rakit_video(vid):
+    c = sqlite3.connect(DB)
+    c.row_factory = sqlite3.Row
+    v = c.execute("select * from video where id=?", (vid,)).fetchone()
+    try:
+        n = json.loads(v["naskah"])
+        ids = json.loads(v["foto"])
+        rows = {r["id"]: r["file"] for r in c.execute(
+            f"select id,file from foto where id in ({','.join('?' * len(ids))})", ids)}
+        foto = [os.path.join(FOTO, rows[i]) for i in ids if i in rows]
+        nama = f"reels_{vid}_{uuid.uuid4().hex[:6]}.mp4"
+        brand = baca_brand()
+
+        def progres(p):
+            c.execute("update video set progres=? where id=?", (p, vid))
+            c.commit()
+
+        perakit.rakit(n["adegan"], foto, os.path.join(VIDEO, nama),
+                      vo=os.path.join(SUARA, v["vo"]) if v["vo"] else None,
+                      musik=os.path.join(MUSIK, v["musik"]) if v["musik"] and os.path.exists(os.path.join(MUSIK, v["musik"])) else None,
+                      merek=brand.get("nama") or "", website=brand.get("website") or "", progres=progres)
+        if v["file"]:
+            try:
+                os.remove(os.path.join(VIDEO, v["file"]))
+            except OSError:
+                pass
+        c.execute("update video set status='selesai', file=?, progres=1, pesan='' where id=?", (nama, vid))
+    except Exception as e:
+        c.execute("update video set status='gagal', pesan=? where id=?", (f"Gagal merakit: {e}", vid))
+    c.commit()
+    c.close()
+
+
+@app.route("/video/<int:vid>/status")
+def video_status(vid):
+    v = db().execute("select status, progres, pesan, file from video where id=?", (vid,)).fetchone()
+    return dict(v) if v else {}
+
+
+@app.post("/video/<int:vid>/hapus")
+def video_hapus(vid):
+    d = db()
+    v = d.execute("select * from video where id=? and status!='merakit'", (vid,)).fetchone()
+    if v:
+        if v["file"]:
+            try:
+                os.remove(os.path.join(VIDEO, v["file"]))
+            except OSError:
+                pass
+        d.execute("delete from video where id=?", (vid,))
+        d.commit()
+        flash("Video dihapus.", "ok")
+    return redirect(url_for("video_daftar"))
+
+
+@app.route("/berkas-video/<path:nama>")
+def berkas_video(nama):
+    return send_from_directory(VIDEO, nama, as_attachment=request.args.get("unduh") == "1")
+
+
+@app.route("/berkas-suara/<path:nama>")
+def berkas_suara(nama):
+    return send_from_directory(SUARA, nama)
+
+
+@app.route("/segera/<nama>")
+def segera(nama):
+    return render_template("segera.html", nama=nama, hal=nama)
+
+
+if __name__ == "__main__":
+    siapkan_db()
+    with sqlite3.connect(DB) as c:  # posting yang terputus di tengah jalan dijadwalkan ulang
+        c.execute("update posting set status='terjadwal' where status='mengirim'")
+        c.execute("update video set status='gagal', pesan='Aplikasi ditutup saat merakit. Tekan Rakit video lagi.' "
+                  "where status='merakit'")
+    threading.Thread(target=penjadwal, daemon=True).start()
+    # beberapa Meja Inspirasi (mis. Sanubari & Porzia) bisa berjalan bersamaan di nomor port berbeda
+    import socket
+    for p in range(8000 if not _BR else 8001, 8020):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", p)) != 0:
+                PORT = p
+                break
+    if "--tanpa-browser" not in sys.argv:
+        threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()
+    app.config["SESSION_COOKIE_NAME"] = f"meja_{PORT}"
+    print(f"\n  Meja Inspirasi {baca_brand().get('nama', '')} berjalan di http://127.0.0.1:{PORT}\n"
+          "  JANGAN tutup jendela ini selama aplikasi dipakai.\n")
+    app.run(host="127.0.0.1", port=PORT, debug=False)

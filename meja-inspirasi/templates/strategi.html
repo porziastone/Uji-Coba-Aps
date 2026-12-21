@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block judul %}Strategi brand{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Strategi brand</div>
+  <h1>Data {{nama_brand}} untuk AI</h1>
+  <p class="mut">AI membaca halaman ini setiap kali membuat ide dan caption. Semakin jelas isinya, semakin pas usulannya. Sudah diisi awal dari website; silakan ubah kapan saja.</p>
+</div>
+<form class="card" method="post">
+  {% for k,t,h in [
+    ('nama','Nama brand','Muncul di aplikasi dan di video.'),
+    ('tentang','Tentang brand','Siapa kita dan apa keunggulannya.'),
+    ('produk','Produk & layanan','Pisahkan dengan koma.'),
+    ('pasar','Target pelanggan','Siapa yang ingin kita jangkau.'),
+    ('gaya','Gaya bahasa','Bagaimana brand "berbicara" di media sosial.'),
+    ('pantangan','Pantangan','Hal yang tidak boleh ditulis AI.'),
+    ('kata_kunci','Kata kunci SEO','Kata yang orang ketik saat mencari jasa kita.'),
+    ('hashtag','Hashtag andalan','Dipakai 3–5 per posting Instagram.'),
+    ('website','Website','')] %}
+  <label class="f" for="{{k}}">{{t}}</label>
+  {% if k in ('nama','website','hashtag') %}<input type="text" id="{{k}}" name="{{k}}" value="{{b[k]}}">
+  {% else %}<textarea id="{{k}}" name="{{k}}" style="min-height:80px">{{b[k]}}</textarea>{% endif %}
+  {% if h %}<div class="hint">{{h}}</div>{% endif %}
+  {% endfor %}
+  <button class="btn p" style="margin-top:16px">Simpan</button>
+</form>
+{% endblock %}
