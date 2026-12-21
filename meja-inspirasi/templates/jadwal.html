@@ -3,7 +3,7 @@
 <div class="card">
   <div class="eyebrow">Jadwal & riwayat</div>
   <h1>Semua posting</h1>
-  <p class="mut">Posting terjadwal dikirim otomatis selama laptop dan aplikasi ini menyala.</p>
+  <p class="mut">{% if online %}Posting terjadwal dikirim otomatis oleh server, walaupun laptop Anda mati.{% else %}Posting terjadwal dikirim otomatis selama laptop dan aplikasi ini menyala.{% endif %}</p>
   <a class="btn p" href="/posting/baru">+ Buat posting</a>
 </div>
 <div class="card list">

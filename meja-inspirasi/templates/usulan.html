@@ -33,10 +33,12 @@
   <div class="tabs" role="tablist">
     <button type="button" role="tab" aria-selected="true" data-t="fb{{u.id}}">Caption Facebook</button>
     <button type="button" role="tab" aria-selected="false" data-t="ig{{u.id}}">Caption Instagram</button>
+    <button type="button" role="tab" aria-selected="false" data-t="th{{u.id}}">Caption Threads</button>
     <button type="button" role="tab" aria-selected="false" data-t="alt{{u.id}}">Teks alt (SEO)</button>
   </div>
   <div class="cap" id="fb{{u.id}}">{{x.cap_fb}}</div>
   <div class="cap" id="ig{{u.id}}" hidden>{{x.cap_ig}}</div>
+  <div class="cap" id="th{{u.id}}" hidden>{% if x.cap_threads %}{{x.cap_threads}}{% else %}<span class="mut">Usulan ini dibuat sebelum ada fitur Threads. Tekan Revisi dengan catatan “buatkan versi Threads” untuk mendapatkannya.</span>{% endif %}</div>
   <div class="cap" id="alt{{u.id}}" hidden>{{x.alt_text}}</div>
   <div class="row"><button type="button" class="btn salin" data-u="{{u.id}}">Salin teks yang tampil</button></div>
 

@@ -155,6 +155,7 @@ _CONTOH_USULAN = {
     "saran_foto": "foto/video apa yang perlu disiapkan pemilik",
     "cap_fb": "caption Facebook lengkap",
     "cap_ig": "caption Instagram lengkap dengan 3-5 hashtag",
+    "cap_threads": "versi Threads: maksimal 450 karakter, gaya ngobrol, 1 topic tag",
     "alt_text": "deskripsi gambar 1 kalimat",
     "jam": "19.00",
     "alasan": "kenapa ide ini cocok sekarang",
@@ -168,6 +169,7 @@ _ATURAN = (
     "- Jangan memakai pancingan interaksi (like jika, tag teman, share agar). Ajak berdiskusi dengan pertanyaan tulus.\n"
     "- Jangan menyebut harga pasti. Portofolio wajib foto proyek asli; gambar AI hanya untuk konsep dan harus disebut konsep.\n"
     "- saran_foto: jelaskan foto/video apa yang perlu disiapkan pemilik (boleh foto proyek lama).\n"
+    "- cap_threads: versi untuk Threads, BUKAN salinan caption IG. Maksimal 450 karakter, gaya ngobrol santai seperti orang berbagi pendapat atau pengalaman, boleh dibuka dengan pertanyaan/opini yang memancing diskusi tulus. Tanpa deretan hashtag: cukup 1 topic tag di akhir (contoh: #DesainInterior). Boleh tanpa ajakan jualan.\n"
     "- alt_text: deskripsi gambar 1 kalimat berbahasa Indonesia yang memuat kata kunci.\n"
     "- jam: saran jam posting WIB, misalnya 19.00.\n"
     "- alasan: 1-2 kalimat kenapa ide ini cocok sekarang (kaitkan dengan tren)."
@@ -189,6 +191,8 @@ def _rapikan_usulan(x):
     x["jam"] = x["jam"] or "19.00"
     if not x["cap_ig"]:
         x["cap_ig"] = x["cap_fb"]
+    if len(x["cap_threads"]) > 500:  # batas Threads 500 karakter
+        x["cap_threads"] = x["cap_threads"][:497].rsplit(" ", 1)[0] + "…"
     return x
 
 
@@ -197,7 +201,7 @@ def usulan(akses, brand, tanggal, teks_riset, catatan_lalu, judul_lalu, arahan="
     tugas = (
         f"Hari ini {tanggal}. Anda ahli strategi konten untuk bisnis ini:\n{_brand_teks(brand)}\n\n"
         f"Catatan tren:\n{teks_riset}\n\n"
-        f"Tujuan utama: membuat Facebook dan Instagram {brand.get('nama') or 'bisnis ini'} hidup dan aktif dengan ide "
+        f"Tujuan utama: membuat Facebook, Instagram, dan Threads {brand.get('nama') or 'bisnis ini'} hidup dan aktif dengan ide "
         "KREATIF yang menghubungkan produk di atas dengan tren (contoh: produk dipakai untuk kafe, kantor, atau rumah "
         "yang sedang tren). "
         "Bukan konten hari besar.\n\n"

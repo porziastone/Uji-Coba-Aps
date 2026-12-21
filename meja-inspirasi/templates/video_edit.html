@@ -49,7 +49,7 @@
   <h2 style="margin-top:26px">3. Suara narasi <span class="mut sm">(opsional)</span></h2>
   <p class="sm mut">Tiga cara: <b>rekam langsung di sini</b> (gratis), <b>upload rekaman</b> dari HP, atau <b>suara AI</b> (± Rp300 per video). Durasi video otomatis menyesuaikan suara. Tanpa suara, video tetap jadi dengan subtitle dan musik.</p>
   <div class="rek" id="rek">
-    <b>🎙️ Rekam suara langsung</b> <span class="sm mut">— pakai mikrofon laptop. Baca naskah di bawah dengan santai; jeda antar adegan boleh.</span>
+    <b>🎙️ Rekam suara langsung</b> <span class="sm mut">— pakai mikrofon laptop atau HP. Baca naskah di bawah dengan santai; jeda antar adegan boleh.</span>
     <div class="naskah" id="naskah">{% for s in n.adegan %}<p style="margin:0 0 10px"><span class="tag">{{loop.index}}</span> {{s.narasi}}</p>{% endfor %}</div>
     <div class="row">
       <button type="button" class="btn p" id="btnRek">● Mulai rekam</button>
@@ -80,7 +80,7 @@
     <button class="btn" name="aksi" value="simpan">Simpan perubahan</button>
     <button class="btn p" name="aksi" value="rakit" {{'disabled' if v.status=='merakit'}}>🎬 {{'Rakit ulang video' if v.status=='selesai' else 'Rakit video'}}</button>
   </div>
-  <p class="hint">Merakit video 1 menit butuh sekitar 2–4 menit di laptop. Selama itu aplikasi tetap bisa dipakai.</p>
+  <p class="hint">Merakit video 1 menit butuh sekitar 2–4 menit{{' di server' if online else ' di laptop'}}. Selama itu aplikasi tetap bisa dipakai.</p>
 </form>
 <script>
 {

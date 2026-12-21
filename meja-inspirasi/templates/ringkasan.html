@@ -8,7 +8,7 @@
   <div class="row"><a class="btn p" href="/koneksi">Sambungkan sekarang</a><a class="btn" href="/galeri">Upload foto proyek dulu</a></div>
   {% else %}
   <h1>{% if hit.terjadwal %}{{hit.terjadwal}} posting menunggu jadwal terbit{% else %}Siap posting hari ini?{% endif %}</h1>
-  <p class="mut">Tersambung ke {{cfg.page_name}}{% if cfg.ig_id %} dan @{{cfg.ig_user}}{% endif %}. Posting terjadwal dikirim otomatis selama laptop dan aplikasi menyala.</p>
+  <p class="mut">Tersambung ke {{cfg.page_name}}{% if cfg.ig_id %} dan @{{cfg.ig_user}}{% endif %}. {% if online %}Posting terjadwal dikirim otomatis oleh server, walaupun laptop Anda mati.{% else %}Posting terjadwal dikirim otomatis selama laptop dan aplikasi menyala.{% endif %}</p>
   <div class="row"><a class="btn p" href="/posting/baru">+ Buat posting</a><a class="btn" href="/jadwal">Lihat jadwal</a></div>
   {% endif %}
 </div>
