@@ -7,7 +7,7 @@ if errorlevel 1 (
   pause
   exit /b
 )
-python -c "import flask, requests, PIL, imageio_ffmpeg" >nul 2>nul
+python -c "import flask, requests, PIL, imageio_ffmpeg, waitress" >nul 2>nul
 if errorlevel 1 del "data\.terpasang" >nul 2>nul
 if not exist "data\.terpasang" (
   echo Menyiapkan aplikasi untuk pertama kali, mohon tunggu 1-2 menit...
