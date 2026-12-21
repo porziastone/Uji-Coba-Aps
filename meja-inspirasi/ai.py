@@ -66,9 +66,18 @@ def _minta(metode, jalur, akses, **kw):
             raise GagalAI("Jawaban GetRun tidak terbaca. Coba lagi.")
     try:
         e = r.json().get("error", {})
-    except ValueError:
+    except (ValueError, AttributeError):
         e = {}
+    if not isinstance(e, dict):
+        e = {"message": str(e)}
     kode = e.get("code") or e.get("type") or ""
+    # rincian teknis supaya penyebab error bisa dilacak (tanpa kunci API)
+    isi = e.get("message") or " ".join(r.text.split())[:160]
+    rincian = f"[{metode} {jalur} → {r.status_code} {kode}".strip() + "]"
+    if isi:
+        rincian += f" {isi}"
+    if e.get("request_id"):
+        rincian += f" (ref {e['request_id']})"
     pesan = {
         401: "Kunci API GetRun salah atau sudah dihapus. Periksa di menu Koneksi.",
         402: "Saldo GetRun tidak cukup. Isi saldo di getrun.id (bisa QRIS).",
@@ -77,10 +86,10 @@ def _minta(metode, jalur, akses, **kw):
         429: "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
     }.get(r.status_code)
     if not pesan:
-        pesan = f"GetRun menolak permintaan ({r.status_code} {kode}): {e.get('message', '')}".strip()
+        pesan = "GetRun menolak permintaan."
         if r.status_code >= 500:
             pesan = "Layanan GetRun/AI sedang bermasalah. Coba lagi beberapa menit lagi."
-    raise GagalAI(pesan)
+    raise GagalAI(f"{pesan} Rincian: {rincian}")
 
 
 def saldo(akses):
