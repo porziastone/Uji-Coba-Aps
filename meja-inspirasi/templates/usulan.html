@@ -15,7 +15,7 @@
     <div class="wait"><span class="spin"></span>AI sedang menganalisa dan menulis… biasanya 1–2 menit. Jangan tutup halaman ini.</div>
   </div>
   {% endif %}
-  <p class="hint">Biaya AI bulan ini: <b>Rp {{'{:,.0f}'.format(biaya).replace(',','.')}}</b> (dari tagihan GetRun). Riwayat lengkap ada di getrun.id.</p>
+  <p class="hint">Biaya AI bulan ini: <b>Rp {{'{:,.0f}'.format(biaya).replace(',','.')}}</b> (tagihan GetRun; Gemini gratis tidak dihitung).</p>
 </form>
 
 {% for u in daftar %}{% set x=u.x %}
