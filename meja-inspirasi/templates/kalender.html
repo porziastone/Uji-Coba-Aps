@@ -4,7 +4,7 @@
   <div class="eyebrow">Kalender konten</div>
   <h1>Rencana posting bulanan</h1>
   <p class="mut">Impor jadwal konten dari file CSV (Google Sheets: <b>File → Download → CSV</b>). Setelah foto hasil render siap, klik <b>Unggah hasil</b> di barisnya: posting langsung terjadwal di tanggal & jamnya, lengkap dengan caption dan komentar pertama.</p>
-  <form method="post" enctype="multipart/form-data" class="row" style="margin-top:10px">
+  <form method="post" enctype="multipart/form-data" class="row" style="margin-top:10px" data-drop="#csv">
     <label class="btn" for="csv">Pilih file CSV…</label>
     <input type="file" id="csv" name="csv" accept=".csv,text/csv" hidden onchange="document.getElementById('namaCsv').textContent=this.files[0]?this.files[0].name:'';document.getElementById('btnImpor').disabled=!this.files[0]">
     <span class="sm mut" id="namaCsv"></span>
@@ -29,7 +29,7 @@
   {% for k in minggu[ke] %}
     {% set st = status_kalender(k) %}
     {% set reel = 'reel' in (k.format or '')|lower or 'video' in (k.format or '')|lower %}
-    <div id="k{{k.id}}" style="align-items:flex-start">
+    <div id="k{{k.id}}" style="align-items:flex-start" data-drop='form[action$="/unggah"] input[type=file]'>
       <div style="flex:1;min-width:260px">
         <div class="row">
           <b>{{k.jadwal|tgl}} · {{k.jadwal[11:]}}</b>

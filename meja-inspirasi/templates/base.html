@@ -67,6 +67,7 @@ label.f{display:block;font-size:14px;font-weight:600;margin:14px 0 5px}
 .frmRender.busy .wait{display:flex}
 .slot .kosong.proses{border-style:solid;color:var(--ink);text-align:center}.slot .kosong.proses .spin{display:inline-block}
 .thumb-wrap .jml{position:absolute;right:4px;bottom:4px;background:rgba(0,0,0,.7);color:#fff;font-size:11px;border-radius:8px;padding:1px 6px}
+.seret{outline:3px dashed var(--acc);outline-offset:4px;border-radius:14px}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:20px;text-align:center;display:block;cursor:pointer;background:var(--soft)}
 .chk{display:inline-flex;gap:8px;align-items:center;font-weight:600;min-height:44px;margin-right:18px}
 .chk input{width:20px;height:20px;accent-color:var(--acc)}
@@ -137,6 +138,30 @@ details.act{margin-top:10px}details.act summary{list-style:none}details.act summ
 </main>
 </div>
 <script>
+/* Seret-lepas foto dari komputer. Tanpa ini browser mencoba membuka file lokal itu sendiri
+   (Firefox: "Security Error: ... may not load or link to file:///"). Foto masuk ke kotak upload
+   terdekat yang ditandai data-drop; di tempat lain cukup diberi petunjuk. */
+(()=>{
+  const adaFile=e=>[...(e.dataTransfer?.types||[])].includes('Files');
+  const zona=e=>e.target.closest&&e.target.closest('[data-drop]');
+  let aktif=null;
+  const tandai=z=>{if(aktif&&aktif!==z)aktif.classList.remove('seret');aktif=z;if(z)z.classList.add('seret')};
+  addEventListener('dragover',e=>{if(!adaFile(e))return;e.preventDefault();const z=zona(e);e.dataTransfer.dropEffect=z?'copy':'none';tandai(z)});
+  addEventListener('dragleave',e=>{if(!e.relatedTarget)tandai(null)});
+  addEventListener('drop',e=>{
+    if(!adaFile(e))return;
+    e.preventDefault();tandai(null);
+    const z=zona(e);
+    const inp=z&&z.querySelector(z.dataset.drop||'input[type=file]');
+    if(!inp){alert('Lepaskan foto di kotak upload (Galeri, Buat posting, atau baris Kalender konten), atau klik tombol pilih file.');return}
+    const ok=[...e.dataTransfer.files].filter(f=>!inp.accept||inp.accept.split(',').some(a=>a.trim()===f.type||(a.trim().startsWith('.')&&f.name.toLowerCase().endsWith(a.trim()))));
+    if(!ok.length){alert('File ini tidak bisa dipakai di sini. Gunakan '+(inp.accept||'file yang sesuai')+'.');return}
+    const dt=new DataTransfer();(inp.multiple?ok:ok.slice(0,1)).forEach(f=>dt.items.add(f));inp.files=dt.files;
+    const d=inp.closest('details');if(d)d.open=true;
+    inp.dispatchEvent(new Event('change',{bubbles:true}));
+    (inp.hidden?z:inp).scrollIntoView({block:'nearest',behavior:'smooth'});
+  });
+})();
 /* Ketik dengan suara: tombol 🎙️ di setiap kolom teks panjang. Gratis, memakai pengenal suara bawaan Chrome/Edge. */
 (()=>{
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
