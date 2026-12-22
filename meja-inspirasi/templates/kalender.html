@@ -100,7 +100,16 @@
             {% if k.v_status == 'selesai' and k.v_file %}<a class="btn" href="/berkas-video/{{k.v_file}}?unduh=1">Unduh MP4</a>{% endif %}
             <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
           </div>
-          <p class="sm mut">{% if k.v_status == 'selesai' %}Video jadi ✓ {% elif k.v_status %}Reel sedang disiapkan ({{k.v_status}}). {% endif %}Posting Reel otomatis menyusul: untuk sekarang unggah MP4 lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
+          {% if k.v_status == 'selesai' and k.v_file %}
+          <form method="post" action="/kalender/{{k.id}}/jadwal_reel" class="row" style="margin-top:8px">
+            <label class="chk"><input type="checkbox" name="fb" checked> Facebook</label>
+            <label class="chk"><input type="checkbox" name="ig" checked> Instagram</label>
+            <button class="btn p">📅 {{'Jadwalkan Reel' if k.jadwal > sekarang else 'Kirim Reel sekarang'}}</button>
+          </form>
+          <p class="sm mut">Video jadi ✓ Reel dikirim otomatis {{'pada ' ~ k.jadwal|replace('T',' jam ') if k.jadwal > sekarang else 'dalam 1 menit'}} beserta caption & komentar pertama.</p>
+          {% else %}
+          <p class="sm mut">{% if k.v_status %}Reel sedang disiapkan ({{k.v_status}}): buka Reel lalu Rakit video. {% endif %}Setelah video jadi, Reel bisa dijadwalkan otomatis dari sini.</p>
+          {% endif %}
           <div class="wait"><span class="spin"></span>AI sedang menulis naskah… biasanya kurang dari 1 menit.</div>
           {% else %}
           <details style="margin-top:8px"{% if k.p_status == 'gagal' %} open{% endif %}><summary class="btn p" style="list-style:none;cursor:pointer">⬆ Unggah hasil</summary>

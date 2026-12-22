@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+import subprocess
 import uuid
 import webbrowser
 from urllib.parse import urlsplit
@@ -413,6 +414,67 @@ def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
                 pass
 
 
+RUPLOAD = "https://rupload.facebook.com"
+
+
+def _siapkan_reel(path):
+    """Salinan MP4 untuk Meta: gambar tidak diubah, suara jadi AAC 48 kHz stereo, info video di depan file."""
+    import imageio_ffmpeg
+    keluar = os.path.join(toko.folder("video"), f"kirim_{uuid.uuid4().hex[:8]}.mp4")
+    r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-i", path, "-c:v", "copy",
+                        "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", keluar],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode or not os.path.exists(keluar):
+        raise GagalMeta(f"Video tidak bisa disiapkan untuk dikirim ({(r.stderr or '').strip()[-150:]}).")
+    return keluar
+
+
+def _rupload(url, tok, path):
+    """Kirim isi file video langsung ke server unggah Meta (tanpa perlu alamat video online)."""
+    try:
+        with open(path, "rb") as fh:
+            r = requests.post(url, data=fh, timeout=600, headers={
+                "Authorization": f"OAuth {tok}", "offset": "0", "file_size": str(os.path.getsize(path)),
+                "Content-Type": "application/octet-stream"})
+        j = r.json()
+    except Exception as e:
+        raise GagalMeta(f"Gagal mengunggah video ke Meta ({e.__class__.__name__}). Cek internet lalu kirim ulang.")
+    if not (isinstance(j, dict) and j.get("success")):
+        e = (j.get("error") or j.get("debug_info") or {}) if isinstance(j, dict) else {}
+        raise GagalMeta(f"Meta menolak unggahan video: {e.get('message') or str(j)[:200]}")
+
+
+def _kirim_reel_fb(page, tok, path, caption):
+    awal = meta("POST", f"{page}/video_reels", data={"upload_phase": "start", "access_token": tok})
+    vid = awal["video_id"]
+    _rupload(awal.get("upload_url") or f"{RUPLOAD}/video-upload/{GRAPH.rsplit('/', 1)[-1]}/{vid}", tok, path)
+    meta("POST", f"{page}/video_reels", data={"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+                                              "description": caption, "access_token": tok})
+    for _ in range(40):  # tunggu Facebook selesai memproses (maks ± 4 menit) supaya komentar pertama bisa masuk
+        st = (meta("GET", vid, params={"fields": "status", "access_token": tok}).get("status") or {})
+        if st.get("video_status") in ("error", "upload_failed", "expired"):
+            pesan = ((st.get("processing_phase") or {}).get("error") or {}).get("message") or st.get("video_status")
+            raise GagalMeta(f"Facebook gagal memproses Reel: {pesan}")
+        if (st.get("publishing_phase") or {}).get("status") == "complete" or st.get("video_status") == "ready":
+            break
+        time.sleep(6)
+    return vid
+
+
+def _kirim_reel_ig(ig, tok, path, caption):
+    w = meta("POST", f"{ig}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption,
+                                          "share_to_feed": "true", "access_token": tok})
+    _rupload(w.get("uri") or f"{RUPLOAD}/ig-api-upload/{GRAPH.rsplit('/', 1)[-1]}/{w['id']}", tok, path)
+    for _ in range(40):  # Instagram memproses video: cek tiap 8 detik, maks ± 5 menit
+        j = meta("GET", w["id"], params={"fields": "status_code,status", "access_token": tok})
+        if j.get("status_code") == "FINISHED":
+            return meta("POST", f"{ig}/media_publish", data={"creation_id": w["id"], "access_token": tok})["id"]
+        if j.get("status_code") in ("ERROR", "EXPIRED"):
+            raise GagalMeta(f"Instagram menolak video ini ({j.get('status') or j.get('status_code')}).")
+        time.sleep(8)
+    raise GagalMeta("Instagram terlalu lama memproses video. Coba kirim ulang dari Jadwal & riwayat.")
+
+
 def _komentar_pertama(label, obj_id, teks, tok, izin):
     """Komentar pertama dari akun brand. Gagal di sini tidak membatalkan posting yang sudah tayang."""
     try:
@@ -435,7 +497,55 @@ def terbitkan(pid):
     tok, page, ig = cfg.get("page_token"), cfg.get("page_id"), cfg.get("ig_id")
     hasil, ok, fb_id, ig_id = [], 0, p["fb_id"], p["ig_id"]
     target = int(p["ke_fb"]) + int(p["ke_ig"])
-    if not tok:
+    video = None
+    if "video_id" in p.keys() and p["video_id"]:
+        v = c.execute("select file from video where id=?", (p["video_id"],)).fetchone()
+        video = toko.jalur("video", v["file"]) if v and v["file"] else ""
+    if video is not None:
+        komentar = ((p["komentar"] if "komentar" in p.keys() else "") or "").strip()
+        kirim = None
+        if not tok:
+            hasil.append("Belum tersambung ke Facebook. Buka menu Koneksi.")
+        elif not video or not os.path.exists(video):
+            hasil.append("File video Reel tidak ditemukan. Rakit ulang videonya di menu Video Reels.")
+        else:
+            ok += int(bool(p["ke_fb"] and fb_id)) + int(bool(p["ke_ig"] and ig_id))
+            try:
+                kirim = _siapkan_reel(video)
+            except GagalMeta as e:
+                hasil.append(str(e))
+        if kirim:
+            try:
+                if p["ke_fb"] and not fb_id:
+                    try:
+                        fb_id = _kirim_reel_fb(page, tok, kirim, p["cap_fb"])
+                        hasil.append("Facebook: Reel terkirim ✓")
+                        ok += 1
+                        if komentar:
+                            hasil.append(_komentar_pertama("Facebook", fb_id, komentar, tok, "pages_manage_engagement"))
+                    except GagalMeta as e:
+                        hasil.append(f"Facebook gagal: {e}")
+                if p["ke_ig"] and not ig_id:
+                    if not ig:
+                        hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
+                    else:
+                        try:
+                            ig_id = _kirim_reel_ig(ig, tok, kirim, p["cap_ig"] or p["cap_fb"])
+                            hasil.append("Instagram: Reel terkirim ✓ (nyalakan label AI di aplikasi Instagram)")
+                            ok += 1
+                            if komentar:
+                                hasil.append(_komentar_pertama("Instagram", ig_id, komentar, tok, "instagram_manage_comments"))
+                        except GagalMeta as e:
+                            hasil.append(f"Instagram gagal: {e}")
+            finally:
+                try:
+                    os.remove(kirim)
+                except OSError:
+                    pass
+        path_list = None  # bagian foto dilewati
+    if path_list is None:
+        pass
+    elif not tok:
         hasil.append("Belum tersambung ke Facebook. Buka menu Koneksi.")
     elif not path_list or any(not x or not os.path.exists(x) for x in path_list):
         hasil.append("Foto tidak ditemukan di galeri." if len(path_list) <= 1 else
@@ -655,7 +765,11 @@ def aksi_jadwal(pid, aksi):
             n = d.execute("update posting set status='mengirim' where id=? and status in ('terjadwal','gagal','sebagian')",
                           (pid,)).rowcount
             d.commit()
-        if n:
+        if n and d.execute("select video_id from posting where id=?", (pid,)).fetchone()["video_id"]:
+            d.execute("update posting set status='terjadwal', jadwal=? where id=?", (sekarang(), pid))
+            d.commit()
+            flash("Reel mulai dikirim dalam 1 menit. Unggah & proses video butuh 2–5 menit; muat ulang halaman ini nanti.", "ok")
+        elif n:
             st, pesan = terbitkan(pid)
             flash(pesan, "ok" if st == "terkirim" else "b")
         else:
@@ -1454,6 +1568,37 @@ def aksi_kalender(kid, aksi):
         for g in gagal[:3]:
             flash(g, "b")
         return balik
+    elif aksi == "jadwal_reel":
+        ada = k["posting_id"] and d.execute("select status from posting where id=?", (k["posting_id"],)).fetchone()
+        if ada and ada["status"] != "gagal":
+            flash("Reel ini sudah dijadwalkan. Lihat di Jadwal & riwayat.", "w")
+            return balik
+        v = k["video_id"] and d.execute("select * from video where id=?", (k["video_id"],)).fetchone()
+        if not v or v["status"] != "selesai" or not v["file"]:
+            flash("Video Reel belum jadi. Klik Buka Reel, lalu Rakit video sampai muncul 'Video jadi ✓'.", "b")
+            return balik
+        ke_fb, ke_ig = int(bool(request.form.get("fb"))), int(bool(request.form.get("ig")))
+        if not (ke_fb or ke_ig) or not (k["caption"] or "").strip():
+            flash("Pilih Facebook dan/atau Instagram, dan pastikan caption terisi.", "b")
+            return balik
+        try:
+            latar = [i for i in json.loads(v["foto"] or "[]") if isinstance(i, int)]
+        except ValueError:
+            latar = []
+        jadwal = k["jadwal"] if k["jadwal"] > sekarang() else sekarang()
+        if ada:
+            d.execute("delete from posting where id=?", (k["posting_id"],))
+        cur = d.execute("insert into posting(foto_id,foto_ids,video_id,cap_fb,cap_ig,alt,komentar,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (latar[0] if latar else None, json.dumps(latar[:1]), v["id"], k["caption"].strip(), "", "",
+                         (k["komentar"] or "").strip(), ke_fb, ke_ig, jadwal, "terjadwal", sekarang()))
+        d.execute("update kalender set posting_id=? where id=?", (cur.lastrowid, kid))
+        d.commit()
+        if jadwal == sekarang():
+            flash("Jadwalnya sudah lewat, jadi Reel dikirim dalam 1 menit (prosesnya 2–5 menit).", "w")
+        else:
+            flash(f"Reel terjadwal: {tgl_indo(jadwal)} jam {jadwal[11:]}. Akan terkirim otomatis ke "
+                  f"{' & '.join(x for x, y in (('Facebook', ke_fb), ('Instagram', ke_ig)) if y)}.", "ok")
     elif aksi == "cek_render":
         berubah, gagal = ambil_render(d, k)
         for g in gagal[:3]:

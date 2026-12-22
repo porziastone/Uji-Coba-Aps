@@ -22,7 +22,7 @@
   <h2>Posting terakhir</h2>
   <div class="list">
   {% for p in akhir %}
-    <div>{% if p.file %}<span class="thumb-wrap"><img class="thumb" src="/foto/{{p.file}}" alt="">{% if p|jml_foto > 1 %}<span class="jml">{{p|jml_foto}} foto</span>{% endif %}</span>{% endif %}
+    <div>{% if p.file %}<span class="thumb-wrap"><img class="thumb" src="/foto/{{p.file}}" alt="">{% if p.video_id %}<span class="jml">▶ Reel</span>{% elif p|jml_foto > 1 %}<span class="jml">{{p|jml_foto}} foto</span>{% endif %}</span>{% endif %}
       <div style="flex:1;min-width:200px"><b>{{p.cap_fb[:80]}}{% if p.cap_fb|length>80 %}…{% endif %}</b>
       <div class="sm mut">{{p.jadwal.replace('T',' ')}}</div></div>
       {% include "_status.html" %}</div>

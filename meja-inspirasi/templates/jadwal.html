@@ -8,7 +8,7 @@
 </div>
 <div class="card list">
 {% for p in rows %}
-  <div>{% if p.file %}<span class="thumb-wrap"><img class="thumb" src="/foto/{{p.file}}" alt="">{% if p|jml_foto > 1 %}<span class="jml">{{p|jml_foto}} foto</span>{% endif %}</span>{% endif %}
+  <div>{% if p.file %}<span class="thumb-wrap"><img class="thumb" src="/foto/{{p.file}}" alt="">{% if p.video_id %}<span class="jml">▶ Reel</span>{% elif p|jml_foto > 1 %}<span class="jml">{{p|jml_foto}} foto</span>{% endif %}</span>{% endif %}
     <div style="flex:1;min-width:220px"><b>{{p.cap_fb[:90]}}{% if p.cap_fb|length>90 %}…{% endif %}</b>
       <div class="sm mut">{{p.jadwal.replace('T',' jam ')}}</div>
       {% if p.hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{p.hasil}}</div>{% endif %}</div>

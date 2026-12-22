@@ -228,7 +228,8 @@ def rakit(adegan, foto, keluar, vo=None, musik=None, merek="Studio Sanubari Cont
         # server gratis: memori 512 MB. Sedikit thread & lookahead pendek = memori ffmpeg jauh lebih kecil.
         cmd += ["-maxrate", "4M", "-bufsize", "8M", "-threads", "1", "-x264-params", "rc-lookahead=10:sync-lookahead=0"]
     cmd += ["-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", keluar]
+            "-g", "60",  # keyframe tiap 2 detik: syarat Reels Facebook (closed GOP 2-5 detik)
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", keluar]
 
     proses = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     # lapisan gelap dipisah jadi warna + tingkat transparansi, supaya bisa ditempel langsung ke frame RGB
