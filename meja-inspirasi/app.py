@@ -32,6 +32,7 @@ except ImportError:  # Pillow opsional
     Image = None
 
 import ai
+import gdrive
 import toko
 import video as perakit
 
@@ -601,7 +602,14 @@ def jalankan_jadwal():
                     ids = [i for i in ids if c.execute(
                         "update posting set status='mengirim' where id=? and status='terjadwal'", (i,)).rowcount]
             for i in ids:
-                st, pesan = terbitkan(i)
+                try:
+                    st, pesan = terbitkan(i)
+                except Exception as e:  # jangan sampai posting tertahan di status 'mengirim' selamanya
+                    log.exception("[%s] Posting %s gagal dikirim", b, i)
+                    st, pesan = "gagal", f"Gagal mengirim ({e.__class__.__name__}: {e}). Klik Kirim untuk mencoba lagi."
+                    with toko.Db(b) as c:
+                        c.execute("update posting set status='gagal', hasil=? where id=? and status='mengirim'", (pesan[:500], i))
+                        c.commit()
                 log.info("[%s] Posting %s terjadwal: %s %s", b, i, st, pesan)
         except Exception:  # jangan sampai penjadwal mati karena satu brand bermasalah
             log.exception("Penjadwal error (%s)", b)
@@ -945,7 +953,8 @@ def koneksi():
             flash(str(e), "b")
         if aksi != "tes":
             return redirect(url_for("koneksi"))
-    return render_template("koneksi.html", info=info, hal="koneksi", akses=akses_ai(),
+    return render_template("koneksi.html", info=info, hal="koneksi", akses=akses_ai(), gc=baca_google(),
+                           google_kembali=url_for("google_kembali", _external=True),
                            model_pilihan=ai.MODEL_PILIHAN, model_awal=ai.MODEL_AWAL, suara_awal=ai.SUARA_AWAL,
                            suara_gemini=ai.SUARA_GEMINI, suara_gemini_awal=ai.SUARA_GEMINI_AWAL)
 
@@ -1425,6 +1434,95 @@ def status_kalender(k):
     return k["status"] or "Belum"
 
 
+def impor_kalender(d, rows, sumber=None):
+    """Masukkan baris jadwal ke kalender. CSV biasa: cocokkan tanggal+topik. Worksheet (sumber='sheet'):
+    cocokkan nomor konten di bulan yang sama, dan baris mendatang yang sudah tidak ada di worksheet dihapus
+    (posting terjadwalnya ikut dibatalkan). Baris yang sudah dijadwalkan tidak diubah diam-diam.
+    Mengembalikan (baru, diperbarui, dilewati, dihapus)."""
+    baru = ubah = lewat = hapus = 0
+    kolom = list(KOLOM_CSV)
+    terlihat = set()
+    for r in rows:
+        ada = None
+        if sumber and (r.get("nomor") or "").strip():
+            ada = d.execute("select id, posting_id from kalender where sumber=? and nomor=? and substr(jadwal,1,7)=?",
+                            (sumber, r["nomor"].strip(), r["jadwal"][:7])).fetchone()
+        if not ada:
+            ada = d.execute("select id, posting_id from kalender where jadwal=? and topik=?",
+                            (r["jadwal"], r.get("topik", ""))).fetchone()
+        nilai = [r.get(k, "") for k in kolom]
+        if not ada:
+            cur = d.execute(f"insert into kalender({','.join(kolom)},sumber,dibuat) values({','.join('?' * (len(kolom) + 2))})",
+                            (*nilai, sumber, sekarang()))
+            terlihat.add(cur.lastrowid)
+            baru += 1
+            continue
+        terlihat.add(ada["id"])
+        if ada["posting_id"] and d.execute("select 1 from posting where id=?", (ada["posting_id"],)).fetchone():
+            lewat += 1  # sudah dijadwalkan: jangan diubah diam-diam
+            continue
+        lama = d.execute(f"select {','.join(kolom)} from kalender where id=?", (ada["id"],)).fetchone()
+        if [lama[k] or "" for k in kolom] != nilai:
+            d.execute(f"update kalender set {','.join(k + '=?' for k in kolom)}, posting_id=null where id=?",
+                      (*nilai, ada["id"]))
+            ubah += 1
+        if sumber:
+            d.execute("update kalender set sumber=? where id=?", (sumber, ada["id"]))
+    if sumber and rows:
+        for k in d.execute("select k.id, k.posting_id, p.status from kalender k left join posting p on p.id=k.posting_id "
+                           "where k.sumber=? and k.jadwal>?", (sumber, sekarang())).fetchall():
+            if k["id"] in terlihat or k["status"] in ("mengirim", "terkirim", "sebagian"):
+                continue
+            if k["posting_id"]:
+                d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (k["posting_id"],))
+            d.execute("delete from kalender where id=?", (k["id"],))
+            hapus += 1
+    d.commit()
+    return baru, ubah, lewat, hapus
+
+
+def sinkron_sheet(b):
+    """Baca worksheet Google Sheets brand ini dan perbarui kalender. Mengembalikan pesan ringkas."""
+    toko.pakai(b)
+    gc = baca_google()
+    if not (gdrive.tersambung(gc) and gc.get("sheet_url")):
+        return ""
+    try:
+        rows, salah = baca_csv_kalender(gdrive.ekspor_sheet(gc, gc["sheet_url"]))
+        if not rows:
+            raise gdrive.GagalGoogle("worksheet kosong atau kolom tanggal tidak terbaca. " + " ".join(salah[:2]))
+        with toko.Db(b) as d:
+            baru, ubah, lewat, hapus = impor_kalender(d, rows, "sheet")
+        pesan = f"{tgl_indo(sekarang())} {sekarang()[11:]}: {baru} baru, {ubah} diperbarui, {hapus} dihapus"
+        if lewat:
+            pesan += f", {lewat} sudah terjadwal (tidak diubah)"
+    except gdrive.GagalGoogle as e:
+        pesan = f"⚠ {tgl_indo(sekarang())} {sekarang()[11:]}: {e}"
+    toko.tulis("google", {**baca_google(), "sinkron_waktu": sekarang(), "sinkron_pesan": pesan})
+    return pesan
+
+
+def sinkron_semua(b=None):
+    """Sinkron worksheet untuk satu brand (tombol) atau semua brand yang sudah 3 jam belum disinkron."""
+    batas = (dt.datetime.now() - dt.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")
+    for x in ([b] if b else BRANDS):
+        try:
+            toko.pakai(x)
+            gc = baca_google()
+            if b or (gc.get("sheet_url") and (gc.get("sinkron_waktu") or "") < batas):
+                sinkron_sheet(x)
+        except Exception:
+            log.exception("Sinkron worksheet error (%s)", x)
+
+
+@app.post("/kalender/sinkron")
+def kalender_sinkron():
+    pesan = sinkron_sheet(toko.brand())
+    flash(("Worksheet disinkron ✓ " + pesan) if pesan and not pesan.startswith("⚠") else
+          (pesan or "Google Sheets belum diatur di menu Koneksi."), "ok" if pesan and not pesan.startswith("⚠") else "b")
+    return redirect(url_for("kalender"))
+
+
 @app.route("/kalender", methods=["GET", "POST"])
 def kalender():
     d = db()
@@ -1434,22 +1532,7 @@ def kalender():
             flash("Pilih file CSV (dari Google Sheets: File → Download → CSV).", "b")
             return redirect(url_for("kalender"))
         rows, salah = baca_csv_kalender(f.read())
-        baru = ubah = lewat = 0
-        kolom = list(KOLOM_CSV)
-        for r in rows:
-            ada = d.execute("select id, posting_id from kalender where jadwal=? and topik=?",
-                            (r["jadwal"], r.get("topik", ""))).fetchone()
-            nilai = [r.get(k, "") for k in kolom]
-            if not ada:
-                d.execute(f"insert into kalender({','.join(kolom)},dibuat) values({','.join('?' * (len(kolom) + 1))})",
-                          (*nilai, sekarang()))
-                baru += 1
-            elif ada["posting_id"] and d.execute("select 1 from posting where id=?", (ada["posting_id"],)).fetchone():
-                lewat += 1  # sudah dijadwalkan: jangan diubah diam-diam
-            else:
-                d.execute(f"update kalender set {','.join(k + '=?' for k in kolom)}, posting_id=null where id=?",
-                          (*nilai, ada["id"]))
-                ubah += 1
+        baru, ubah, lewat, _ = impor_kalender(d, rows)
         d.commit()
         pesan = f"Impor selesai: {baru} konten baru, {ubah} diperbarui"
         pesan += f", {lewat} dilewati karena sudah dijadwalkan." if lewat else "."
@@ -1474,10 +1557,11 @@ def kalender():
     foto = {r["id"]: r["file"] for r in d.execute("select id, file from foto")}
     galeri = d.execute("select id, judul from foto order by id desc limit 200").fetchall()
     judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
-    return render_template("kalender.html", minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto, galeri=galeri,
+    return render_template("kalender.html", bahan_ai=bahan_ai, minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto, galeri=galeri,
                            ids_render=ids_render, prompt_render=prompt_render, slot_render=lambda k: slot_render(k, judul), bisa_render=bool(ai.penyedia_gambar(akses_ai())),
                            penyedia_gambar=ai.penyedia_gambar(akses_ai()),
                            status_kalender=status_kalender, sekarang=sekarang(), hal="kalender", ap=baca_autopilot(),
+                           gc=baca_google(),
                            json=json)
 
 
@@ -1553,6 +1637,11 @@ def buat_naskah_reel(d, k):
     return vid
 
 
+def bahan_ai(k):
+    """Kolom Bahan menyebut AI sebagai kata sendiri (bukan 'lantai', 'pakai', 'rantai')."""
+    return bool(re.search(r"\bai\b", (k["bahan"] or "").lower()))
+
+
 def latar_video(v):
     try:
         return [i for i in json.loads(v["foto"] or "[]") if isinstance(i, int)]
@@ -1594,9 +1683,8 @@ def autopilot_baris(d, k, ap):
     def ambil():
         return d.execute("select * from kalender where id=?", (k["id"],)).fetchone()
     daftar, rasio = prompt_render(k)
-    if not ("ai" in (k["bahan"] or "").lower() and daftar):
-        if k["auto_pesan"] != PERLU_FOTO:
-            _catat_auto(d, k["id"], PERLU_FOTO)
+    if not (bahan_ai(k) and daftar):
+        bahan_asli_drive(d, k, ap)
         return
     # 1. gambar AI
     with _auto_kunci:
@@ -1648,6 +1736,78 @@ def autopilot_baris(d, k, ap):
     _catat_auto(d, k["id"], f"Reel siap ✓ Terjadwal {tgl_indo(jadwal)} jam {jadwal[11:]}.")
 
 
+def bahan_asli_drive(d, k, ap):
+    """Konten berbahan foto/video asli: ambil file dari Google Drive (nama berawalan nomor konten), lalu jadwalkan."""
+    gc = baca_google()
+    if not (gdrive.tersambung(gc) and gc.get("folder_url")):
+        if k["auto_pesan"] != PERLU_FOTO:
+            _catat_auto(d, k["id"], PERLU_FOTO)
+        return
+    induk = gdrive.id_dari_link(gc["folder_url"])
+    gambar, video = gdrive.cari_bahan(gc, induk, k["folder"], k["nomor"])
+    reel = "reel" in (k["format"] or "").lower()
+    if reel and video:
+        f = video[0]
+        nama = f"asli_{k['id']}_{uuid.uuid4().hex[:6]}{os.path.splitext(f['name'])[1].lower() or '.mp4'}"
+        _catat_auto(d, k["id"], f"Mengambil video {f['name']} dari Google Drive…")
+        gdrive.unduh(gc, f["id"], os.path.join(toko.folder("video"), nama))
+        toko.simpan("video", nama)
+        naskah = {"judul_video": k["topik"] or f["name"], "adegan": [], "asli": True}
+        vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,file,dibuat) values(?,?,?,?,?,?,?,?)",
+                        (None, json.dumps(naskah, ensure_ascii=False), "[]", "selesai", 1, 0, nama, sekarang())).lastrowid
+        d.execute("update kalender set video_id=?, drive_link=? where id=?", (vid, f.get("webViewLink") or "", k["id"]))
+        d.commit()
+        jadwal = jadwalkan_konten(d, k, [], ap["fb"], ap["ig"], video_id=vid)
+        _catat_auto(d, k["id"], f"Video asli dari Drive ✓ Terjadwal {tgl_indo(jadwal)} jam {jadwal[11:]}.")
+        return
+    if not reel and gambar:
+        ids = []
+        _catat_auto(d, k["id"], f"Mengambil {len(gambar[:MAKS_FOTO])} foto dari Google Drive…")
+        for f in gambar[:MAKS_FOTO]:
+            nama = uuid.uuid4().hex[:12] + (os.path.splitext(f["name"])[1].lower() or ".jpg")
+            gdrive.unduh(gc, f["id"], os.path.join(toko.folder("foto"), nama))
+            toko.simpan("foto", nama)
+            ids.append(d.execute("insert into foto(file,judul,dibuat) values(?,?,?)",
+                                 (nama, os.path.splitext(f["name"])[0][:80], sekarang())).lastrowid)
+        d.execute("update kalender set drive_link=? where id=?", (gambar[0].get("webViewLink") or "", k["id"]))
+        d.commit()
+        jadwal = jadwalkan_konten(d, k, ids, ap["fb"], ap["ig"])
+        _catat_auto(d, k["id"], f"{len(ids)} foto asli dari Drive ✓ Terjadwal {tgl_indo(jadwal)} jam {jadwal[11:]}.")
+        return
+    angka = re.sub(r"\D", "", k["nomor"] or "")
+    awalan = f"{int(angka):02d} - " if angka else "nomor konten"
+    pesan = (f"Menunggu {'video' if reel else 'foto'} asli di Google Drive: folder \u201c{k['folder'] or 'induk'}\u201d, "
+             f"nama file berawalan \u201c{awalan}\u201d.")
+    if k["auto_pesan"] != pesan:
+        _catat_auto(d, k["id"], pesan)
+
+
+def simpan_hasil_drive(d, k):
+    """Salin hasil buatan aplikasi (gambar AI, video Reel rakitan) ke Google Drive: folder induk/kolom Folder Drive,
+    memakai kolom Nama File. Gagal di sini tidak membatalkan posting."""
+    gc = baca_google()
+    if not (gdrive.tersambung(gc) and gc.get("folder_url")):
+        return
+    try:
+        folder = gdrive.subfolder(gc, gdrive.id_dari_link(gc["folder_url"]), k["folder"] or "")
+        dasar = os.path.splitext(k["nama_file"] or f"{k['nomor'] or k['id']} - {k['topik'] or 'konten'}")[0].strip()
+        link = ""
+        v = k["video_id"] and d.execute("select file, naskah from video where id=?", (k["video_id"],)).fetchone()
+        if v and v["file"] and '"asli": true' not in (v["naskah"] or ""):
+            link = gdrive.unggah(gc, toko.jalur("video", v["file"]), dasar + ".mp4", folder, "video/mp4")
+        judul = {r["id"]: (r["file"], r["judul"]) for r in d.execute("select id, file, judul from foto")}
+        slot, _, _ = slot_render(k, {i: j for i, (_, j) in judul.items()})
+        gbr = [(x["label"], judul[x["id"]][0]) for x in slot if x["id"] in judul]
+        for label, f in gbr:
+            nama = dasar + (f" - Gambar {label}" if label and (len(gbr) > 1 or v) else "") + ".jpg"
+            l_ = gdrive.unggah(gc, toko.jalur("foto", f), nama, folder, "image/jpeg")
+            link = link or l_
+        d.execute("update kalender set drive_link=? where id=?", (link or f"https://drive.google.com/drive/folders/{folder}", k["id"]))
+    except gdrive.GagalGoogle as e:
+        d.execute("update kalender set drive_link=? where id=?", (f"⚠ Gagal menyimpan ke Drive: {e}", k["id"]))
+    d.commit()
+
+
 def jalankan_autopilot():
     """Untuk setiap brand dengan Autopilot aktif: siapkan konten kalender yang tayang dalam H-x hari."""
     for b in BRANDS:
@@ -1674,6 +1834,12 @@ def jalankan_autopilot():
                     except Exception as e:
                         log.exception("[%s] Autopilot baris %s", b, k["id"])
                         _catat_auto(d, k["id"], f"⚠ Kesalahan {e.__class__.__name__}. Dicoba lagi 30 menit lagi.")
+                gc = baca_google()
+                if gdrive.tersambung(gc) and gc.get("folder_url"):
+                    for k in d.execute("select k.* from kalender k join posting p on p.id=k.posting_id "
+                                       "where k.drive_link is null and k.jadwal>? and p.status in ('terjadwal','terkirim')",
+                                       (tadi,)).fetchall():
+                        simpan_hasil_drive(d, k)
         except Exception:
             log.exception("Autopilot error (%s)", b)
 
@@ -1681,6 +1847,7 @@ def jalankan_autopilot():
 def autopilot_loop():
     """Setiap 1 menit: satu langkah Autopilot (gambar, naskah, suara, rakit, jadwal) untuk semua brand."""
     while True:
+        sinkron_semua()
         jalankan_autopilot()
         time.sleep(60)
 
@@ -1769,7 +1936,9 @@ def aksi_kalender(kid, aksi):
         d.commit()
         return balik
     elif aksi == "reel":
-        v = k["video_id"] and d.execute("select id from video where id=?", (k["video_id"],)).fetchone()
+        v = k["video_id"] and d.execute("select id, file, naskah from video where id=?", (k["video_id"],)).fetchone()
+        if v and '"asli": true' in (v["naskah"] or "") and v["file"]:
+            return redirect(url_for("berkas_video", nama=v["file"]))  # video asli dari Drive: tidak dirakit
         if v:
             return redirect(url_for("video_edit", vid=v["id"]))
         try:
@@ -1823,6 +1992,83 @@ def atur_autopilot():
     else:
         flash("Autopilot dimatikan. Konten yang sudah terjadwal tetap tayang.", "ok")
     return redirect(url_for("kalender"))
+
+
+# ---------------------------------------------------------------- Google Drive & Sheets
+def baca_google():
+    return toko.baca("google") or {}
+
+
+@app.post("/google/<aksi>")
+def google_aksi(aksi):
+    gc = baca_google()
+    fm = request.form
+    try:
+        if aksi == "kunci":
+            cid = fm.get("client_id", "").strip() or gc.get("client_id", "")
+            rahasia = fm.get("client_secret", "").strip() or gc.get("client_secret", "")
+            if not cid.endswith(".apps.googleusercontent.com") or not rahasia:
+                raise gdrive.GagalGoogle("Client ID biasanya diakhiri .apps.googleusercontent.com, dan Client Secret wajib diisi.")
+            baru = {**gc, "client_id": cid, "client_secret": rahasia}
+            if cid != gc.get("client_id"):
+                baru.pop("refresh_token", None)
+                baru.pop("email", None)
+            toko.tulis("google", baru)
+            return redirect(url_for("google_masuk"))
+        if aksi == "atur":
+            sheet, folder = fm.get("sheet_url", "").strip(), fm.get("folder_url", "").strip()
+            pesan = []
+            if sheet:
+                if not gdrive.id_dari_link(sheet):
+                    raise gdrive.GagalGoogle("Link Google Sheets tidak dikenali.")
+                rows, salah = baca_csv_kalender(gdrive.ekspor_sheet(gc, sheet))
+                if not rows:
+                    raise gdrive.GagalGoogle("Worksheet terbaca tetapi tidak ada baris jadwal. " + " ".join(salah[:2]))
+                pesan.append(f"worksheet terbaca ({len(rows)} konten)")
+            if folder:
+                fid = gdrive.id_dari_link(folder)
+                i = gdrive.info(gc, fid) if fid else {}
+                if i.get("mimeType") != gdrive.FOLDER:
+                    raise gdrive.GagalGoogle("Link folder Google Drive tidak dikenali. Buka foldernya di Drive lalu salin link dari browser.")
+                pesan.append(f"folder Drive “{i.get('name')}” terbaca")
+            toko.tulis("google", {**gc, "sheet_url": sheet, "folder_url": folder, "sinkron_waktu": ""})
+            if sheet:
+                threading.Thread(target=sinkron_semua, args=(toko.brand(),), daemon=True).start()
+            teks = ", ".join(pesan)
+            flash("Tersimpan ✓ " + (teks[:1].upper() + teks[1:] + "." if teks else ""), "ok")
+        elif aksi == "putus":
+            toko.tulis("google", {k: v for k, v in gc.items() if k not in ("refresh_token", "email")})
+            flash("Google diputus. Kalender tetap; sinkron worksheet & Drive berhenti.", "ok")
+    except gdrive.GagalGoogle as e:
+        flash(str(e), "b")
+    return redirect(url_for("koneksi") + "#google")
+
+
+@app.route("/google/masuk")
+def google_masuk():
+    gc = baca_google()
+    if not (gc.get("client_id") and gc.get("client_secret")):
+        flash("Isi Client ID dan Client Secret Google dulu.", "b")
+        return redirect(url_for("koneksi") + "#google")
+    session["google_state"] = uuid.uuid4().hex
+    return redirect(gdrive.alamat_login(gc, url_for("google_kembali", _external=True), session["google_state"]))
+
+
+@app.route("/google/kembali")
+def google_kembali():
+    gc = baca_google()
+    if request.args.get("error"):
+        flash(f"Login Google dibatalkan ({request.args['error']}).", "w")
+    elif not request.args.get("state") or request.args.get("state") != session.pop("google_state", None):
+        flash("Login Google kedaluwarsa. Klik Sambungkan Google lagi.", "b")
+    else:
+        try:
+            hasil = gdrive.tukar_kode(gc, request.args.get("code", ""), url_for("google_kembali", _external=True))
+            toko.tulis("google", {**gc, **hasil})
+            flash(f"Google tersambung ✓ ({hasil['email'] or 'akun Google'}). Sekarang tempel link worksheet & folder Drive.", "ok")
+        except gdrive.GagalGoogle as e:
+            flash(str(e), "b")
+    return redirect(url_for("koneksi") + "#google")
 
 
 @app.route("/segera/<nama>")

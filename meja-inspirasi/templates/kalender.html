@@ -11,6 +11,12 @@
     <button class="btn p" id="btnImpor" disabled>Impor</button>
   </form>
   <p class="hint">Impor ulang file yang sama aman: baris yang sama diperbarui, bukan dobel. Baris yang sudah terjadwal tidak diubah.</p>
+  {% if gc.sheet_url and gc.refresh_token %}
+  <div class="row" style="margin-top:8px">
+    <span class="sm">📗 Tersambung ke worksheet Google Sheets, disinkron otomatis tiap 3 jam.{% if gc.sinkron_pesan %} Terakhir: {{gc.sinkron_pesan}}{% endif %}</span>
+    <form method="post" action="/kalender/sinkron"><button class="btn">↻ Sinkronkan sekarang</button></form>
+  </div>
+  {% else %}<p class="hint">Ingin otomatis tanpa unduh CSV? Sambungkan Google Sheets di menu <a href="/koneksi#google">Koneksi</a>.</p>{% endif %}
   {% if bulan_ada %}
   <div class="row" style="margin-top:12px">
     {% for b in bulan_ada %}<a class="btn {{'p' if b==bulan}}" href="?bulan={{b}}">{{b|bulan}}</a>{% endfor %}
@@ -54,14 +60,15 @@
           {% if k.format %}<span class="tag">{{k.format}}</span>{% endif %}
         </div>
         <div style="margin-top:4px;font-weight:600">{{k.topik}}</div>
+        {% if k.drive_link %}<div class="sm">{% if k.drive_link.startswith('⚠') %}<span style="color:var(--bad)">{{k.drive_link}}</span>{% else %}📁 <a href="{{k.drive_link}}" target="_blank" rel="noopener">Tersimpan di Google Drive</a>{% endif %}</div>{% endif %}
         {% if k.tahan %}<div class="sm" style="color:var(--warn);font-weight:600">✋ Ditahan: tidak diproses & tidak tayang otomatis.</div>
         {% elif k.auto_pesan and ap.aktif %}<div class="sm" style="{{'color:var(--bad)' if k.auto_pesan.startswith('⚠') else 'color:var(--acc)'}};font-weight:600">🤖 {{k.auto_pesan}}</div>{% endif %}
         <div class="sm mut">{% if k.target %}Target: {{k.target}}{% endif %}{% if k.bahan %} · Bahan: {{k.bahan}}{% endif %}{% if k.nama_file %} · File: {{k.nama_file}}{% endif %}</div>
-        {% if 'ai' in (k.bahan or '')|lower %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
+        {% if bahan_ai(k) %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
         {% if k.catatan %}<div class="sm mut">Catatan: {{k.catatan}}</div>{% endif %}
         {% if k.p_hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{k.p_hasil}}</div>{% endif %}
 
-        {% set ai_row = 'ai' in (k.bahan or '')|lower and prompt_render(k)[0] %}
+        {% set ai_row = bahan_ai(k) and prompt_render(k)[0] %}
         {% if ai_row %}
         {% set sr = slot_render(k) %}
         {% set bisa = not k.p_status or k.p_status == 'gagal' %}
