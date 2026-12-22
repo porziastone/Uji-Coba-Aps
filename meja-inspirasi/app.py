@@ -748,12 +748,16 @@ def koneksi():
                     tts = ai.model_tts_gemini(k)
                 except ai.GagalAI:
                     tts = []
+                try:
+                    gbr = ai.model_gambar_gemini(k)
+                except ai.GagalAI:
+                    gbr = []
                 sr = fm.get("gemini_suara") or lama.get("gemini_suara")
                 tambahan = [(m, t) for m, t in (lama.get("gemini_daftar") or []) if m not in ids]  # model hasil ganti otomatis
                 if pilih in dict(tambahan):
                     daftar, ids = [(pilih, pilih)] + daftar, [pilih] + ids
                 baru = {**lama, "gemini_key": k, "gemini_model": pilih if pilih in ids else ids[0],
-                        "gemini_daftar": daftar, "penyedia": "gemini", "gemini_tts": tts[0] if tts else "",
+                        "gemini_daftar": daftar, "penyedia": "gemini", "gemini_tts": tts[0] if tts else "", "gemini_gambar": list(gbr[0]) if gbr else "",
                         "gemini_suara": sr if sr in dict(ai.SUARA_GEMINI) else ai.SUARA_GEMINI_AWAL}
                 _, masalah = ai.tes_kunci(baru)
                 ganti = ""
@@ -1168,6 +1172,24 @@ def baca_csv_kalender(isi):
     return hasil, salah
 
 
+def prompt_render(k):
+    """Prompt gambar AI dari baris kalender: [(label, prompt)] dan rasio. Reel: baris 'Gambar A: …'; Feed: seluruh prompt."""
+    teks = (k["prompt"] or "").strip()
+    reel = "reel" in (k["format"] or "").lower()
+    daftar = [(m.group(1).upper(), m.group(2).strip()) for m in
+              re.finditer(r"^\s*Gambar\s+([A-Z])[^:]*:\s*(.+)$", teks, re.M | re.I)]
+    if not daftar and teks:
+        daftar = [("", teks)]
+    return daftar[:5], ai.rasio_dari_teks(teks, "9:16" if reel else "4:5")
+
+
+def ids_render(k):
+    try:
+        return [int(i) for i in json.loads(k["render"] or "[]")] if "render" in k.keys() else []
+    except (ValueError, TypeError):
+        return []
+
+
 def status_kalender(k):
     """Status yang ditampilkan: ikut posting bila sudah dijadwalkan, selain itu status dari CSV."""
     if k["p_status"]:
@@ -1223,7 +1245,9 @@ def kalender():
         ke = min((tgl - 1) // 7 + 1, 4) if tgl <= 31 else 4
         minggu.setdefault(ke, []).append(k)
     foto = {r["id"]: r["file"] for r in d.execute("select id, file from foto")}
-    return render_template("kalender.html", minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto,
+    galeri = d.execute("select id, judul from foto order by id desc limit 200").fetchall()
+    return render_template("kalender.html", minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto, galeri=galeri,
+                           ids_render=ids_render, prompt_render=prompt_render, bisa_render=bool(akses_ai().get("gemini_key")),
                            status_kalender=status_kalender, sekarang=sekarang(), hal="kalender",
                            json=json)
 
@@ -1240,11 +1264,14 @@ def aksi_kalender(kid, aksi):
         if ada and ada["status"] != "gagal":
             flash("Konten ini sudah dijadwalkan. Batalkan dulu di Jadwal & riwayat bila ingin mengganti foto.", "w")
             return balik
-        ids = simpan_foto(sorted(request.files.getlist("foto"), key=lambda x: (x.filename or "").lower()))
         fm = request.form
+        ada_foto = {r[0] for r in d.execute("select id from foto")}
+        ids = [int(i) for i in fm.getlist("pakai") if i.isdigit() and int(i) in ada_foto]
+        ids += simpan_foto(sorted(request.files.getlist("foto"), key=lambda x: (x.filename or "").lower()))
         ke_fb, ke_ig = int("fb" in fm), int("ig" in fm)
         if not ids or len(ids) > MAKS_FOTO or not (ke_fb or ke_ig) or not (k["caption"] or "").strip():
-            flash("Unggah 1–10 foto (JPG/PNG), pilih Facebook atau Instagram, dan pastikan caption terisi.", "b")
+            flash("Pilih gambar hasil render atau unggah 1–10 foto (JPG/PNG), pilih Facebook atau Instagram, "
+              "dan pastikan caption terisi.", "b")
             return balik
         jadwal = k["jadwal"] if k["jadwal"] > sekarang() else sekarang()
         if ada:  # posting gagal sebelumnya diganti yang baru
@@ -1259,6 +1286,41 @@ def aksi_kalender(kid, aksi):
             flash("Jadwalnya sudah lewat, jadi posting dikirim dalam 1 menit ke depan.", "w")
         else:
             flash(f"Terjadwal: {tgl_indo(jadwal)} jam {jadwal[11:]}. Akan terkirim otomatis.", "ok")
+    elif aksi == "render":
+        daftar, rasio = prompt_render(k)
+        if not daftar:
+            flash("Baris ini belum punya prompt gambar.", "b")
+            return balik
+        ref = None
+        if request.form.get("referensi", "").isdigit():
+            f = d.execute("select file from foto where id=?", (int(request.form["referensi"]),)).fetchone()
+            ref = toko.jalur("foto", f["file"]) if f else None
+        baru, gagal = [], []
+        for label, prompt in daftar:
+            try:
+                nama, model = ai.gambar(akses_ai(), prompt, rasio, toko.folder("foto"), ref)
+            except ai.GagalAI as e:
+                gagal.append(f"Gambar {label}: {e}" if label else str(e))
+                if "kuota" in str(e).lower() or "penagihan" in str(e).lower() or "Kunci" in str(e):
+                    break  # gambar berikutnya pasti gagal juga
+                continue
+            toko.simpan("foto", nama)
+            judul = f"{k['nomor'] or ''}{label} {k['topik'] or ''} (AI)".strip()[:80]
+            baru.append(d.execute("insert into foto(file,judul,dibuat) values(?,?,?)",
+                                  (nama, judul, sekarang())).lastrowid)
+        if baru:
+            d.execute("update kalender set render=?, status=case when status in ('Belum','Siap Render','') or status is null "
+                      "then 'Selesai' else status end where id=?", (json.dumps(ids_render(k) + baru), kid))
+            d.commit()
+            flash(f"{len(baru)} gambar AI selesai dan masuk Galeri foto ✓ Cek hasilnya di baris ini.", "ok")
+        for g in gagal[:3]:
+            flash(g, "b")
+        return balik
+    elif aksi == "buang_render":
+        fid = request.form.get("foto", type=int)
+        d.execute("update kalender set render=? where id=?", (json.dumps([i for i in ids_render(k) if i != fid]), kid))
+        d.commit()
+        return balik
     elif aksi == "reel":
         v = k["video_id"] and d.execute("select id from video where id=?", (k["video_id"],)).fetchone()
         if v:
@@ -1273,8 +1335,9 @@ def aksi_kalender(kid, aksi):
         except ai.GagalAI as e:
             flash(str(e), "b")
             return balik
+        latar = [i for i in ids_render(k) if d.execute("select 1 from foto where id=?", (i,)).fetchone()][-5:]
         vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,dibuat) values(?,?,?,?,?,?,?)",
-                        (None, json.dumps(n, ensure_ascii=False), "[]", "naskah", 0, b, sekarang())).lastrowid
+                        (None, json.dumps(n, ensure_ascii=False), json.dumps(latar), "naskah", 0, b, sekarang())).lastrowid
         d.execute("update kalender set video_id=? where id=?", (vid, kid))
         d.commit()
         flash("Naskah Reel dari kalender siap. Periksa teksnya, pilih foto latar, buat suara, lalu tekan Rakit video.", "ok")

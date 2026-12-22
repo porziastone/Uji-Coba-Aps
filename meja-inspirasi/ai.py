@@ -129,6 +129,9 @@ def _minta_gemini(metode, jalur, akses, kunci=None, **kw):
     if r.status_code in (400, 401, 403) and ("api key" in isi.lower() or "API_KEY" in isi or "permission" in isi.lower()
                                              or "authentication" in isi.lower()):
         pesan = "Kunci API Gemini salah, sudah dihapus, atau belum diizinkan. Periksa di aistudio.google.com."
+    elif r.status_code == 429 and ("limit: 0" in r.text or "limit:0" in r.text):
+        pesan = ("Fitur ini tidak termasuk kuota gratis Gemini untuk kunci Anda. Aktifkan penagihan di Google AI Studio "
+                 "(Siapkan penagihan) untuk memakainya.")
     elif r.status_code == 429:
         pesan = ("Kuota gratis Gemini habis untuk saat ini (batas per menit/per hari). Tunggu sebentar, coba model "
                  "'Flash'/'Flash-Lite', atau aktifkan penagihan di Google AI Studio.")
@@ -212,6 +215,71 @@ def _suara_gemini(akses, teks, folder):
     if r.returncode or not os.path.exists(keluar):
         raise GagalAI("Suara dari Gemini gagal diubah ke MP3. Coba lagi.")
     return nama, 0.0
+
+
+# ---------------------------------------------------------------- gambar AI (Gemini)
+RASIO_GAMBAR = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
+
+
+def model_gambar_gemini(kunci):
+    """Model pembuat gambar untuk kunci ini: [(id, cara)] dengan cara 'gemini' (generateContent) atau 'imagen' (predict)."""
+    j = _minta_gemini("GET", "/models?pageSize=1000", None, kunci=kunci, timeout=30)
+    hasil = []
+    for m in j.get("models") or []:
+        mid, cara = (m.get("name") or "").removeprefix("models/"), m.get("supportedGenerationMethods") or []
+        if mid.startswith("gemini") and "image" in mid and "generateContent" in cara:
+            hasil.append((mid, "gemini"))
+        elif mid.startswith("imagen") and "predict" in cara:
+            hasil.append((mid, "imagen"))
+    # Gemini dulu (bisa memakai foto referensi), versi terbaru, Flash (hemat) sebelum Pro, stabil sebelum preview
+    return sorted(hasil, key=lambda x: (x[1] != "gemini", -_versi(x[0].replace("imagen", "imagen-")),
+                                        "flash" not in x[0], "preview" in x[0], x[0]))
+
+
+def rasio_dari_teks(teks, awal="4:5"):
+    m = re.search(r"\b(\d{1,2}:\d{1,2})\b", teks or "")
+    return m.group(1) if m and m.group(1) in RASIO_GAMBAR else awal
+
+
+def gambar(akses, prompt, rasio, folder, referensi=None):
+    """Buat satu gambar dari prompt. referensi: path foto contoh (mis. sample slab asli). Mengembalikan nama file JPG."""
+    import base64
+    import io
+    from PIL import Image
+    k = (akses or {}).get("gemini_key")
+    if not k:
+        raise GagalAI("Render gambar memakai kunci Gemini. Isi kunci Gemini di menu Koneksi.")
+    pilihan = model_gambar_gemini(k) if not akses.get("gemini_gambar") else [tuple(akses["gemini_gambar"])]
+    if not pilihan:
+        raise GagalAI("Kunci Gemini ini belum punya model pembuat gambar.")
+    model, cara = pilihan[0]
+    rasio = rasio if rasio in RASIO_GAMBAR else "4:5"
+    if cara == "gemini":
+        bagian = [{"text": prompt + ("\nGunakan motif, warna, dan tekstur batu dari foto contoh terlampir secara akurat."
+                                     if referensi else "")}]
+        if referensi:
+            with open(referensi, "rb") as f:
+                bagian.append({"inlineData": {"mimeType": "image/jpeg" if referensi.lower().endswith(("jpg", "jpeg"))
+                                              else "image/png", "data": base64.b64encode(f.read()).decode()}})
+        j = _minta_gemini("POST", f"/models/{model}:generateContent", akses, json={
+            "contents": [{"parts": bagian}],
+            "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": rasio}},
+        })
+        data = [p["inlineData"]["data"] for c in j.get("candidates") or [] for p in (c.get("content") or {}).get("parts") or []
+                if isinstance(p, dict) and (p.get("inlineData") or {}).get("data")]
+    else:
+        j = _minta_gemini("POST", f"/models/{model}:predict", akses, json={
+            "instances": [{"prompt": prompt}], "parameters": {"sampleCount": 1, "aspectRatio": rasio}})
+        data = [p.get("bytesBase64Encoded") for p in j.get("predictions") or [] if p.get("bytesBase64Encoded")]
+    if not data:
+        alasan = ((j.get("candidates") or [{}])[0].get("finishReason") or (j.get("promptFeedback") or {}).get("blockReason")
+                  or "") if cara == "gemini" else ""
+        raise GagalAI("Gemini tidak mengirim gambar" + (f" ({alasan})" if alasan else "") +
+                      ". Coba render lagi, atau ubah sedikit prompt-nya.")
+    img = Image.open(io.BytesIO(base64.b64decode(data[0]))).convert("RGB")
+    nama = f"ai_{uuid.uuid4().hex[:10]}.jpg"
+    img.save(os.path.join(folder, nama), "JPEG", quality=92)
+    return nama, model
 
 
 def saldo(akses):
