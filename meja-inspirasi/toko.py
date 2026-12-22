@@ -179,7 +179,8 @@ def siapkan_db(b):
                 "alter table posting add column foto_ids text",  # carousel: daftar ID foto (JSON)
                 "alter table posting add column komentar text",  # komentar pertama setelah posting tayang
                 "alter table kalender add column video_id integer",  # Reel yang dibuat dari baris kalender
-                "alter table kalender add column render text"]  # ID foto galeri hasil Render AI (JSON)
+                "alter table kalender add column render text",
+                "alter table kalender add column render_tugas text"]  # gambar GetRun yang sedang dibuat (JSON)  # ID foto galeri hasil Render AI (JSON)
     if PAKAI_PG:
         k = _ambil_kolam().getconn()
         try:

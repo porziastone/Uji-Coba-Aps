@@ -244,7 +244,7 @@ def rasio_dari_teks(teks, awal="4:5"):
     return m.group(1) if m and m.group(1) in RASIO_GAMBAR else awal
 
 
-GETRUN_GAMBAR = "seedream/5-5-text-to-image"          # ± Rp226 per gambar
+GETRUN_GAMBAR = "seedream/5-5-text-to-image"          # ± Rp400 per gambar (tagihan nyata Des 2026)
 GETRUN_GAMBAR_REF = "seedream/5-5-image-to-image"     # ± Rp317 per gambar, memakai foto contoh
 _RASIO_SEEDREAM = ("1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9")
 
@@ -268,43 +268,75 @@ def _potong_rasio(img, rasio):
     return img.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
 
 
-def _gambar_getrun(akses, prompt, rasio, folder, referensi=None):
-    import io
-    from PIL import Image
+def unggah_ref_getrun(akses, referensi):
+    """Foto contoh diunggah ke GetRun supaya punya alamat online. Mengembalikan URL."""
+    with open(referensi, "rb") as fh:
+        up = _minta("POST", "/uploads", akses, headers={"Content-Type": None},
+                    files={"file": (os.path.basename(referensi), fh)}, timeout=120)
+    if not up.get("url"):
+        raise GagalAI("Foto contoh batu gagal diunggah ke GetRun. Coba lagi tanpa foto contoh.")
+    return up["url"]
+
+
+def mulai_gambar_getrun(akses, prompt, rasio, ref_url=None):
+    """Pesan satu gambar di GetRun (tidak menunggu). Mengembalikan nomor tugas."""
     kirim = rasio if rasio in _RASIO_SEEDREAM else {"4:5": "3:4", "5:4": "4:3"}.get(rasio, "1:1")
     masukan = {"prompt": prompt[:4900], "aspect_ratio": kirim}
     model = GETRUN_GAMBAR
-    if referensi:
-        with open(referensi, "rb") as fh:  # foto contoh diunggah dulu supaya punya alamat online
-            up = _minta("POST", "/uploads", akses, headers={"Content-Type": None},
-                        files={"file": (os.path.basename(referensi), fh)}, timeout=120)
-        if not up.get("url"):
-            raise GagalAI("Foto contoh batu gagal diunggah ke GetRun. Coba lagi tanpa foto contoh.")
-        masukan["image_urls"] = [up["url"]]
+    if ref_url:
+        masukan["image_urls"] = [ref_url]
         masukan["prompt"] = (prompt + "\nUse the stone pattern, color and texture from the reference photo accurately.")[:4900]
         model = GETRUN_GAMBAR_REF
     tugas = _minta("POST", "/tasks", akses, headers={"Idempotency-Key": uuid.uuid4().hex},
-                   json={"model": model, "input": masukan})
+                   json={"model": model, "input": masukan}, timeout=60)
     tid = tugas.get("id") or tugas.get("task_id")
     if not tid:
         raise GagalAI("GetRun tidak memberi nomor tugas gambar. Coba lagi.")
+    return tid
+
+
+def _unduh_gambar(akses, url):
+    import io
+    from PIL import Image
+    try:
+        r = requests.get(url, timeout=120)
+        if r.status_code in (401, 403):  # jaga-jaga bila penyimpanan GetRun meminta kunci
+            r = requests.get(url, headers=_kepala(akses), timeout=120)
+    except requests.RequestException as e:
+        raise GagalAI(f"Gambar sudah jadi di GetRun tetapi gagal diunduh ({type(e).__name__}). Coba Ambil ulang.")
+    if r.status_code >= 400:
+        raise GagalAI(f"Gambar sudah jadi di GetRun tetapi gagal diunduh (kode {r.status_code}).")
+    try:
+        return Image.open(io.BytesIO(r.content)).convert("RGB")
+    except Exception:
+        raise GagalAI(f"File dari GetRun bukan gambar yang terbaca ({r.headers.get('Content-Type', '?')}).")
+
+
+def cek_gambar_getrun(akses, tid, rasio, folder):
+    """Cek tugas gambar. None = masih dibuat; (nama JPG, info) = selesai & tersimpan; GagalAI = gagal."""
+    t = _minta("GET", f"/tasks/{tid}", akses, timeout=30)
+    st = t.get("status")
+    if st == "succeeded":
+        urls = (t.get("output") or {}).get("urls") or []
+        if not urls:
+            raise GagalAI("GetRun selesai tetapi tidak mengirim alamat gambar.")
+        img = _potong_rasio(_unduh_gambar(akses, urls[0]), rasio)
+        nama = f"ai_{uuid.uuid4().hex[:10]}.jpg"
+        img.save(os.path.join(folder, nama), "JPEG", quality=92)
+        harga = float((t.get("price") or {}).get("final") or 0)
+        return nama, f"{t.get('model') or 'GetRun'} (Rp {harga:,.0f})".replace(",", ".")
+    if st in ("failed", "cancelled"):
+        e = t.get("error") or {}
+        raise GagalAI(f"GetRun gagal membuat gambar (tidak ditagih): {e.get('message') or e.get('code') or st}")
+    return None
+
+
+def _gambar_getrun(akses, prompt, rasio, folder, referensi=None):
+    tid = mulai_gambar_getrun(akses, prompt, rasio, unggah_ref_getrun(akses, referensi) if referensi else None)
     for _ in range(80):  # tunggu maksimal ±4 menit
-        t = _minta("GET", f"/tasks/{tid}", akses, timeout=30)
-        st = t.get("status")
-        if st == "succeeded":
-            try:
-                isi = requests.get(t["output"]["urls"][0], timeout=120)
-                isi.raise_for_status()
-            except (KeyError, IndexError, TypeError, requests.RequestException):
-                raise GagalAI("Gambar selesai tetapi gagal diunduh dari GetRun. Coba lagi.")
-            img = _potong_rasio(Image.open(io.BytesIO(isi.content)).convert("RGB"), rasio)
-            nama = f"ai_{uuid.uuid4().hex[:10]}.jpg"
-            img.save(os.path.join(folder, nama), "JPEG", quality=92)
-            harga = float((t.get("price") or {}).get("final") or 0)
-            return nama, f"{model} (Rp {harga:,.0f})".replace(",", ".")
-        if st in ("failed", "cancelled"):
-            e = t.get("error") or {}
-            raise GagalAI(f"GetRun gagal membuat gambar (tidak ditagih): {e.get('message') or e.get('code') or st}")
+        hasil = cek_gambar_getrun(akses, tid, rasio, folder)
+        if hasil:
+            return hasil
         time.sleep(3)
     raise GagalAI("Pembuatan gambar di GetRun terlalu lama. Coba lagi nanti.")
 
