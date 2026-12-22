@@ -181,7 +181,10 @@ def siapkan_db(b):
                 "alter table kalender add column video_id integer",  # Reel yang dibuat dari baris kalender
                 "alter table kalender add column render text",
                 "alter table kalender add column render_tugas text",
-                "alter table posting add column video_id integer"]  # posting Reel: ID video (MP4) yang dikirim  # gambar GetRun yang sedang dibuat (JSON)  # ID foto galeri hasil Render AI (JSON)
+                "alter table posting add column video_id integer",
+                "alter table kalender add column tahan integer",  # 1 = jangan diproses/ditayangkan Autopilot
+                "alter table kalender add column auto_pesan text",  # langkah/masalah Autopilot terakhir
+                "alter table kalender add column auto_waktu text"]  # posting Reel: ID video (MP4) yang dikirim  # gambar GetRun yang sedang dibuat (JSON)  # ID foto galeri hasil Render AI (JSON)
     if PAKAI_PG:
         k = _ambil_kolam().getconn()
         try:

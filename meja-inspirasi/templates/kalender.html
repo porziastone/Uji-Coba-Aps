@@ -18,6 +18,23 @@
   {% endif %}
 </div>
 
+<div class="card" id="autopilot">
+  <div class="eyebrow">Autopilot {{'🤖 AKTIF' if ap.aktif else '· mati'}}</div>
+  <h2>{{'Konten disiapkan & diposting otomatis' if ap.aktif else 'Nyalakan Autopilot supaya semua berjalan sendiri'}}</h2>
+  <p class="mut sm">{{ap.hari}} hari sebelum tayang, aplikasi otomatis: membuat gambar AI (memakai foto sample batu di galeri bila judulnya mengandung kata <b>sample</b> + nama batu), menulis naskah, membuat suara & merakit Reel, lalu menjadwalkannya. Silakan cek hasilnya di kalender; klik <b>✋ Tahan</b> pada konten yang belum boleh tayang. Tanpa ditahan, konten tayang otomatis sesuai jadwal.</p>
+  <form method="post" action="/autopilot" class="row" style="margin-top:8px">
+    <label class="chk"><input type="checkbox" name="aktif" {{'checked' if ap.aktif}}> Aktif</label>
+    <label class="sm">Siapkan
+      <select name="hari" aria-label="Berapa hari sebelum tayang" style="min-height:36px;border-radius:10px;border:1px solid var(--line);padding:4px 8px">
+        {% for h in [1,2,3,5,7] %}<option value="{{h}}" {{'selected' if ap.hari==h}}>H-{{h}}</option>{% endfor %}
+      </select></label>
+    <label class="chk"><input type="checkbox" name="fb" {{'checked' if ap.fb}}> Facebook</label>
+    <label class="chk"><input type="checkbox" name="ig" {{'checked' if ap.ig}}> Instagram</label>
+    <button class="btn p">Simpan</button>
+  </form>
+  <p class="hint">Biaya hanya untuk gambar AI (± Rp400/gambar via GetRun). Naskah & suara memakai Gemini (gratis). Baris berbahan foto asli tetap perlu Anda unggah sampai sambungan Google Drive aktif.</p>
+</div>
+
 {% if not minggu %}
 <div class="card"><p class="mut">Belum ada kalender. Impor file CSV jadwal konten Anda di atas.</p></div>
 {% endif %}
@@ -37,6 +54,8 @@
           {% if k.format %}<span class="tag">{{k.format}}</span>{% endif %}
         </div>
         <div style="margin-top:4px;font-weight:600">{{k.topik}}</div>
+        {% if k.tahan %}<div class="sm" style="color:var(--warn);font-weight:600">✋ Ditahan: tidak diproses & tidak tayang otomatis.</div>
+        {% elif k.auto_pesan and ap.aktif %}<div class="sm" style="{{'color:var(--bad)' if k.auto_pesan.startswith('⚠') else 'color:var(--acc)'}};font-weight:600">🤖 {{k.auto_pesan}}</div>{% endif %}
         <div class="sm mut">{% if k.target %}Target: {{k.target}}{% endif %}{% if k.bahan %} · Bahan: {{k.bahan}}{% endif %}{% if k.nama_file %} · File: {{k.nama_file}}{% endif %}</div>
         {% if 'ai' in (k.bahan or '')|lower %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
         {% if k.catatan %}<div class="sm mut">Catatan: {{k.catatan}}</div>{% endif %}
@@ -142,6 +161,8 @@
         </form>
         <form method="post" action="/kalender/{{k.id}}/hapus" onsubmit="return confirm('Hapus baris ini dari kalender?')"><button class="btn b">Hapus</button></form>
         {% endif %}
+        {% if k.tahan %}<form method="post" action="/kalender/{{k.id}}/lanjut"><button class="btn">▶ Lanjutkan</button></form>
+        {% elif ap.aktif and k.p_status in (none, '', 'terjadwal') and k.jadwal > sekarang and k.status != 'Diposting manual' %}<form method="post" action="/kalender/{{k.id}}/tahan"><button class="btn">✋ Tahan</button></form>{% endif %}
       </div>
     </div>
   {% endfor %}
