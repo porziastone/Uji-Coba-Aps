@@ -725,14 +725,21 @@ def koneksi():
                     raise ai.GagalAI("Kunci API GetRun biasanya diawali run_live_… Periksa lagi salinannya.")
                 model = fm.get("model") if fm.get("model") in dict(ai.MODEL_PILIHAN) else ai.MODEL_AWAL
                 baru = {"api_key": k, "model": model, "suara": fm.get("suara", "").strip() or ai.SUARA_AWAL}
-                s = ai.tes_kunci(baru)
+                s, masalah = ai.tes_kunci(baru)
                 toko.tulis("ai", baru)
-                flash(f"Pengaturan AI tersimpan dan berfungsi ✓ Saldo GetRun: Rp {s:,.0f}".replace(",", "."), "ok")
+                rp = f"Rp {s:,.0f}".replace(",", ".")
+                if masalah:
+                    flash(f"Kunci AI sah dan tersimpan ✓ (saldo {rp}), tetapi model yang dipilih belum mau menjawab: "
+                          f"{masalah} Coba pilih model lain lalu Simpan lagi, atau tekan Tes AI beberapa menit lagi.", "w")
+                else:
+                    flash(f"Pengaturan AI tersimpan dan berfungsi ✓ Saldo GetRun: {rp}", "ok")
             elif aksi == "hapus_ai":
                 toko.tulis("ai", {})
                 flash("Kunci AI dihapus dari laptop ini.", "ok")
             elif aksi == "tes_ai":
-                s = ai.tes_kunci(akses_ai())
+                s, masalah = ai.tes_kunci(akses_ai())
+                if masalah:
+                    raise ai.GagalAI(masalah)
                 flash(f"AI berfungsi ✓ Saldo GetRun: Rp {s:,.0f}".replace(",", "."), "ok")
             elif aksi == "tes":
                 pg = meta("GET", cfg["page_id"], params={"fields": "name,followers_count,fan_count", "access_token": cfg["page_token"]})

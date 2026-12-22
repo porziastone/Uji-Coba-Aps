@@ -98,9 +98,16 @@ def saldo(akses):
 
 
 def tes_kunci(akses):
-    s = saldo(akses)
-    _ngobrol(akses, "Balas satu kata: siap", 20)  # memastikan modelnya bisa dipakai
-    return s
+    """Cek kunci (lewat saldo) lalu cek model. Mengembalikan (saldo, peringatan_model atau "").
+    Kunci yang sah tetap bisa disimpan walau modelnya sedang menolak; masalah model dilaporkan terpisah."""
+    s = saldo(akses)  # kunci salah -> GagalAI di sini, kunci tidak disimpan
+    try:
+        # batas jawaban cukup longgar: model yang selalu "berpikir" (mis. Opus 5.5) menolak batas yang terlalu kecil.
+        # Yang ditagih hanya kata yang benar-benar dipakai, jadi tetap sangat murah.
+        _ngobrol(akses, "Balas satu kata: siap", 2000)
+    except GagalAI as e:
+        return s, str(e)
+    return s, ""
 
 
 def _ngobrol(akses, tugas, max_tokens=8000):
