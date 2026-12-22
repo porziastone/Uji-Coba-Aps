@@ -1190,6 +1190,19 @@ def ids_render(k):
         return []
 
 
+def slot_render(k, judul):
+    """Kotak gambar per prompt: [{label, prompt, id}] (id = hasil render terbaru untuk label itu) + hasil lain."""
+    daftar, rasio = prompt_render(k)
+    ids = [i for i in ids_render(k) if i in judul]
+    per_label = {}
+    for i in ids:  # urutan lama -> baru: yang terbaru menang
+        m = re.match(r"^\s*\d*([A-Z])\s", judul[i] or "")
+        per_label[m.group(1) if m else ""] = i
+    slot = [{"label": lb, "prompt": pr, "id": per_label.get(lb)} for lb, pr in daftar]
+    dipakai = {x["id"] for x in slot}
+    return slot, [i for i in ids if i not in dipakai], rasio
+
+
 def status_kalender(k):
     """Status yang ditampilkan: ikut posting bila sudah dijadwalkan, selain itu status dari CSV."""
     if k["p_status"]:
@@ -1246,8 +1259,9 @@ def kalender():
         minggu.setdefault(ke, []).append(k)
     foto = {r["id"]: r["file"] for r in d.execute("select id, file from foto")}
     galeri = d.execute("select id, judul from foto order by id desc limit 200").fetchall()
+    judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
     return render_template("kalender.html", minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto, galeri=galeri,
-                           ids_render=ids_render, prompt_render=prompt_render, bisa_render=bool(akses_ai().get("gemini_key")),
+                           ids_render=ids_render, prompt_render=prompt_render, slot_render=lambda k: slot_render(k, judul), bisa_render=bool(akses_ai().get("gemini_key")),
                            status_kalender=status_kalender, sekarang=sekarang(), hal="kalender",
                            json=json)
 
@@ -1288,6 +1302,9 @@ def aksi_kalender(kid, aksi):
             flash(f"Terjadwal: {tgl_indo(jadwal)} jam {jadwal[11:]}. Akan terkirim otomatis.", "ok")
     elif aksi == "render":
         daftar, rasio = prompt_render(k)
+        hanya = request.form.get("label")
+        if hanya is not None:  # render ulang satu kotak saja
+            daftar = [x for x in daftar if x[0] == hanya]
         if not daftar:
             flash("Baris ini belum punya prompt gambar.", "b")
             return balik
@@ -1335,7 +1352,9 @@ def aksi_kalender(kid, aksi):
         except ai.GagalAI as e:
             flash(str(e), "b")
             return balik
-        latar = [i for i in ids_render(k) if d.execute("select 1 from foto where id=?", (i,)).fetchone()][-5:]
+        judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
+        slot, lain, _ = slot_render(k, judul)
+        latar = ([x["id"] for x in slot if x["id"]] or lain)[:5]  # urutan Gambar A, B, C
         vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,dibuat) values(?,?,?,?,?,?,?)",
                         (None, json.dumps(n, ensure_ascii=False), json.dumps(latar), "naskah", 0, b, sekarang())).lastrowid
         d.execute("update kalender set video_id=? where id=?", (vid, kid))
