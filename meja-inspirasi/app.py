@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 import requests
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   send_from_directory, session, url_for)
+                   jsonify, send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 try:
@@ -1203,6 +1203,79 @@ def ids_render(k):
         return []
 
 
+def tugas_render(k):
+    """Gambar GetRun yang sedang dibuat untuk baris ini: {label: {id, rasio, mulai}}."""
+    try:
+        t = json.loads(k["render_tugas"] or "{}")
+        return t if isinstance(t, dict) else {}
+    except (ValueError, TypeError, KeyError, IndexError):
+        return {}
+
+
+_kunci_render = threading.Lock()
+_render_jalan = set()  # (brand, id kalender) yang sedang dicek: dua tab tidak mengunduh gambar yang sama dua kali
+
+
+def ambil_render(d, k):
+    """Cek gambar GetRun yang sedang dibuat; yang sudah jadi disimpan ke galeri. Mengembalikan (berubah, pesan gagal)."""
+    kunci = (toko.brand(), k["id"])
+    with _kunci_render:
+        if kunci in _render_jalan:
+            return False, []
+        _render_jalan.add(kunci)
+    try:
+        return _ambil_render(d, k)
+    finally:
+        with _kunci_render:
+            _render_jalan.discard(kunci)
+
+
+def _ambil_render(d, k):
+    tugas = tugas_render(k)
+    if not tugas:
+        return False, []
+    baru, gagal, sisa = [], [], {}
+    for label, t in tugas.items():
+        try:
+            hasil = ai.cek_gambar_getrun(akses_ai(), t["id"], t.get("rasio") or "1:1", toko.folder("foto"))
+        except ai.GagalUnduh as e:
+            # gambar sudah jadi & ditagih: simpan nomor tugasnya, unduh lagi nanti (hasil GetRun berlaku 7 hari)
+            if time.time() - t.get("mulai", 0) < 6 * 86400:
+                if not t.get("unduh"):
+                    log.warning("Render %s tugas %s: %s", label, t["id"], e)
+                sisa[label] = {**t, "unduh": str(e)}
+            else:
+                gagal.append(f"Gambar {label}: {e}" if label else str(e))
+            continue
+        except ai.GagalAI as e:
+            if "Tidak bisa menghubungi" in str(e) and time.time() - t.get("mulai", 0) < 900:
+                sisa[label] = t  # gangguan sesaat: coba lagi nanti
+            else:
+                gagal.append(f"Gambar {label}: {e}" if label else str(e))
+            continue
+        if hasil is None:
+            if time.time() - t.get("mulai", 0) > 900 and not t.get("unduh"):
+                gagal.append(f"Gambar {label}: terlalu lama di GetRun (lebih dari 15 menit). Coba Render lagi.")
+            else:
+                sisa[label] = t
+            continue
+        nama, _ = hasil
+        toko.simpan("foto", nama)
+        judul = f"{k['nomor'] or ''}{label} {k['topik'] or ''} (AI)".strip()[:80]
+        baru.append(d.execute("insert into foto(file,judul,dibuat) values(?,?,?)", (nama, judul, sekarang())).lastrowid)
+    if not baru and not gagal:
+        if sisa != tugas:  # mis. tanda "belum bisa diunduh" baru dicatat
+            d.execute("update kalender set render_tugas=? where id=?", (json.dumps(sisa), k["id"]))
+            d.commit()
+        return False, []
+    if baru:
+        d.execute("update kalender set render=?, status=case when status in ('Belum','Siap Render','') or status is null "
+                  "then 'Selesai' else status end where id=?", (json.dumps(ids_render(k) + baru), k["id"]))
+    d.execute("update kalender set render_tugas=? where id=?", (json.dumps(sisa) if sisa else None, k["id"]))
+    d.commit()
+    return True, gagal
+
+
 def slot_render(k, judul):
     """Kotak gambar per prompt: [{label, prompt, id}] (id = hasil render terbaru untuk label itu) + hasil lain."""
     daftar, rasio = prompt_render(k)
@@ -1211,7 +1284,9 @@ def slot_render(k, judul):
     for i in ids:  # urutan lama -> baru: yang terbaru menang
         m = re.match(r"^\s*\d*([A-Z])\s", judul[i] or "")
         per_label[m.group(1) if m else ""] = i
-    slot = [{"label": lb, "prompt": pr, "id": per_label.get(lb)} for lb, pr in daftar]
+    proses = tugas_render(k)
+    slot = [{"label": lb, "prompt": pr, "id": per_label.get(lb), "proses": lb in proses,
+             "unduh": (proses.get(lb) or {}).get("unduh")} for lb, pr in daftar]
     dipakai = {x["id"] for x in slot}
     return slot, [i for i in ids if i not in dipakai], rasio
 
@@ -1326,6 +1401,27 @@ def aksi_kalender(kid, aksi):
         if request.form.get("referensi", "").isdigit():
             f = d.execute("select file from foto where id=?", (int(request.form["referensi"]),)).fetchone()
             ref = toko.jalur("foto", f["file"]) if f else None
+        if ai.penyedia_gambar(akses_ai()) == "getrun":
+            # GetRun: pesan semua gambar dulu (cepat), hasilnya diambil halaman secara berkala.
+            # Tidak menunggu di sini supaya permintaan tidak terputus oleh batas waktu server.
+            tugas = tugas_render(k)
+            daftar = [x for x in daftar if x[0] not in tugas]
+            if not daftar:
+                flash("Gambar ini masih dibuat GetRun. Tunggu sebentar.", "w")
+                return balik
+            try:
+                ref_url = ai.unggah_ref_getrun(akses_ai(), ref) if ref else None
+                for label, prompt in daftar:
+                    tugas[label] = {"id": ai.mulai_gambar_getrun(akses_ai(), prompt, rasio, ref_url),
+                                    "rasio": rasio, "mulai": time.time()}
+            except ai.GagalAI as e:
+                flash(str(e), "b")
+            if tugas:
+                d.execute("update kalender set render_tugas=? where id=?", (json.dumps(tugas), kid))
+                d.commit()
+                flash("GetRun sedang membuat gambar (± 30 detik per gambar). Biarkan halaman ini terbuka: "
+                      "gambar muncul sendiri di kotaknya.", "ok")
+            return balik
         baru, gagal = [], []
         for label, prompt in daftar:
             try:
@@ -1347,6 +1443,12 @@ def aksi_kalender(kid, aksi):
         for g in gagal[:3]:
             flash(g, "b")
         return balik
+    elif aksi == "cek_render":
+        berubah, gagal = ambil_render(d, k)
+        for g in gagal[:3]:
+            flash(g, "b")
+        k = d.execute("select render_tugas from kalender where id=?", (kid,)).fetchone()
+        return jsonify(berubah=berubah, sisa=len(tugas_render(k)))
     elif aksi == "buang_render":
         fid = request.form.get("foto", type=int)
         d.execute("update kalender set render=? where id=?", (json.dumps([i for i in ids_render(k) if i != fid]), kid))
