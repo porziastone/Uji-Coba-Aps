@@ -199,8 +199,9 @@ def _suara_gemini(akses, teks, folder):
         raise GagalAI("Kunci Gemini ini belum punya model suara (TTS). Rekam suara sendiri dulu.")
     nama_suara = akses.get("gemini_suara") or SUARA_GEMINI_AWAL
     j = _minta_gemini("POST", f"/models/{model}:generateContent", akses, json={
-        "contents": [{"parts": [{"text": "Bacakan dalam Bahasa Indonesia dengan hangat dan percaya diri, seperti ahli "
-                                         f"yang bercerita, tempo santai:\n{teks}"}]}],
+        # Hanya naskah narasi: kalimat arahan gaya ("Bacakan dengan hangat…") ternyata ikut dibacakan Gemini
+        # di awal rekaman. Karakter suara diatur lewat nama suara (menu Koneksi).
+        "contents": [{"parts": [{"text": teks}]}],
         "generationConfig": {"responseModalities": ["AUDIO"],
                              "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": nama_suara}}}},
     })
