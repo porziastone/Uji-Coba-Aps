@@ -180,7 +180,14 @@ def siapkan_db(b):
                 "alter table posting add column komentar text",  # komentar pertama setelah posting tayang
                 "alter table kalender add column video_id integer",  # Reel yang dibuat dari baris kalender
                 "alter table kalender add column render text",
-                "alter table kalender add column render_tugas text"]  # gambar GetRun yang sedang dibuat (JSON)  # ID foto galeri hasil Render AI (JSON)
+                "alter table kalender add column render_tugas text",
+                "alter table posting add column video_id integer",
+                "alter table kalender add column tahan integer",  # 1 = jangan diproses/ditayangkan Autopilot
+                "alter table kalender add column auto_pesan text",  # langkah/masalah Autopilot terakhir
+                "alter table kalender add column auto_waktu text",
+                "alter table kalender add column sumber text",  # 'sheet' = dari worksheet Google Sheets
+                "alter table kalender add column drive_link text",  # hasil tersimpan di Google Drive
+                "alter table kalender add column drive_coba text"]  # waktu gagal simpan ke Drive (dicoba ulang)  # posting Reel: ID video (MP4) yang dikirim  # gambar GetRun yang sedang dibuat (JSON)  # ID foto galeri hasil Render AI (JSON)
     if PAKAI_PG:
         k = _ambil_kolam().getconn()
         try:

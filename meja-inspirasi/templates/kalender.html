@@ -11,11 +11,34 @@
     <button class="btn p" id="btnImpor" disabled>Impor</button>
   </form>
   <p class="hint">Impor ulang file yang sama aman: baris yang sama diperbarui, bukan dobel. Baris yang sudah terjadwal tidak diubah.</p>
+  {% if gc.sheet_url and gc.refresh_token %}
+  <div class="row" style="margin-top:8px">
+    <span class="sm">📗 Tersambung ke worksheet Google Sheets, disinkron otomatis tiap 3 jam.{% if gc.sinkron_pesan %} Terakhir: {{gc.sinkron_pesan}}{% endif %}</span>
+    <form method="post" action="/kalender/sinkron"><button class="btn">↻ Sinkronkan sekarang</button></form>
+  </div>
+  {% else %}<p class="hint">Ingin otomatis tanpa unduh CSV? Sambungkan Google Sheets di menu <a href="/koneksi#google">Koneksi</a>.</p>{% endif %}
   {% if bulan_ada %}
   <div class="row" style="margin-top:12px">
     {% for b in bulan_ada %}<a class="btn {{'p' if b==bulan}}" href="?bulan={{b}}">{{b|bulan}}</a>{% endfor %}
   </div>
   {% endif %}
+</div>
+
+<div class="card" id="autopilot">
+  <div class="eyebrow">Autopilot {{'🤖 AKTIF' if ap.aktif else '· mati'}}</div>
+  <h2>{{'Konten disiapkan & diposting otomatis' if ap.aktif else 'Nyalakan Autopilot supaya semua berjalan sendiri'}}</h2>
+  <p class="mut sm">{{ap.hari}} hari sebelum tayang, aplikasi otomatis: membuat gambar AI (memakai foto sample batu di galeri bila judulnya mengandung kata <b>sample</b> + nama batu), menulis naskah, membuat suara & merakit Reel, lalu menjadwalkannya. Silakan cek hasilnya di kalender; klik <b>✋ Tahan</b> pada konten yang belum boleh tayang. Tanpa ditahan, konten tayang otomatis sesuai jadwal.</p>
+  <form method="post" action="/autopilot" class="row" style="margin-top:8px">
+    <label class="chk"><input type="checkbox" name="aktif" {{'checked' if ap.aktif}}> Aktif</label>
+    <label class="sm">Siapkan
+      <select name="hari" aria-label="Berapa hari sebelum tayang" style="min-height:36px;border-radius:10px;border:1px solid var(--line);padding:4px 8px">
+        {% for h in [1,2,3,5,7] %}<option value="{{h}}" {{'selected' if ap.hari==h}}>H-{{h}}</option>{% endfor %}
+      </select></label>
+    <label class="chk"><input type="checkbox" name="fb" {{'checked' if ap.fb}}> Facebook</label>
+    <label class="chk"><input type="checkbox" name="ig" {{'checked' if ap.ig}}> Instagram</label>
+    <button class="btn p">Simpan</button>
+  </form>
+  <p class="hint">Biaya hanya untuk gambar AI (± Rp400/gambar via GetRun). Naskah & suara memakai Gemini (gratis). Baris berbahan foto asli tetap perlu Anda unggah sampai sambungan Google Drive aktif.</p>
 </div>
 
 {% if not minggu %}
@@ -37,12 +60,15 @@
           {% if k.format %}<span class="tag">{{k.format}}</span>{% endif %}
         </div>
         <div style="margin-top:4px;font-weight:600">{{k.topik}}</div>
+        {% if k.drive_link %}<div class="sm">{% if k.drive_link.startswith('⚠') %}<span style="color:var(--bad)">{{k.drive_link}}</span>{% else %}📁 <a href="{{k.drive_link}}" target="_blank" rel="noopener">Tersimpan di Google Drive</a>{% endif %}</div>{% endif %}
+        {% if k.tahan %}<div class="sm" style="color:var(--warn);font-weight:600">✋ Ditahan: tidak diproses & tidak tayang otomatis.</div>
+        {% elif k.auto_pesan and ap.aktif %}<div class="sm" style="{{'color:var(--bad)' if k.auto_pesan.startswith('⚠') else 'color:var(--acc)'}};font-weight:600">🤖 {{k.auto_pesan}}</div>{% endif %}
         <div class="sm mut">{% if k.target %}Target: {{k.target}}{% endif %}{% if k.bahan %} · Bahan: {{k.bahan}}{% endif %}{% if k.nama_file %} · File: {{k.nama_file}}{% endif %}</div>
-        {% if 'ai' in (k.bahan or '')|lower %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
+        {% if bahan_ai(k) %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
         {% if k.catatan %}<div class="sm mut">Catatan: {{k.catatan}}</div>{% endif %}
         {% if k.p_hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{k.p_hasil}}</div>{% endif %}
 
-        {% set ai_row = 'ai' in (k.bahan or '')|lower and prompt_render(k)[0] %}
+        {% set ai_row = bahan_ai(k) and prompt_render(k)[0] %}
         {% if ai_row %}
         {% set sr = slot_render(k) %}
         {% set bisa = not k.p_status or k.p_status == 'gagal' %}
@@ -100,7 +126,16 @@
             {% if k.v_status == 'selesai' and k.v_file %}<a class="btn" href="/berkas-video/{{k.v_file}}?unduh=1">Unduh MP4</a>{% endif %}
             <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
           </div>
-          <p class="sm mut">{% if k.v_status == 'selesai' %}Video jadi ✓ {% elif k.v_status %}Reel sedang disiapkan ({{k.v_status}}). {% endif %}Posting Reel otomatis menyusul: untuk sekarang unggah MP4 lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
+          {% if k.v_status == 'selesai' and k.v_file %}
+          <form method="post" action="/kalender/{{k.id}}/jadwal_reel" class="row" style="margin-top:8px">
+            <label class="chk"><input type="checkbox" name="fb" checked> Facebook</label>
+            <label class="chk"><input type="checkbox" name="ig" checked> Instagram</label>
+            <button class="btn p">📅 {{'Jadwalkan Reel' if k.jadwal > sekarang else 'Kirim Reel sekarang'}}</button>
+          </form>
+          <p class="sm mut">Video jadi ✓ Reel dikirim otomatis {{'pada ' ~ k.jadwal|replace('T',' jam ') if k.jadwal > sekarang else 'dalam 1 menit'}} beserta caption & komentar pertama.</p>
+          {% else %}
+          <p class="sm mut">{% if k.v_status %}Reel sedang disiapkan ({{k.v_status}}): buka Reel lalu Rakit video. {% endif %}Setelah video jadi, Reel bisa dijadwalkan otomatis dari sini.</p>
+          {% endif %}
           <div class="wait"><span class="spin"></span>AI sedang menulis naskah… biasanya kurang dari 1 menit.</div>
           {% else %}
           <details style="margin-top:8px"{% if k.p_status == 'gagal' %} open{% endif %}><summary class="btn p" style="list-style:none;cursor:pointer">⬆ Unggah hasil</summary>
@@ -133,6 +168,8 @@
         </form>
         <form method="post" action="/kalender/{{k.id}}/hapus" onsubmit="return confirm('Hapus baris ini dari kalender?')"><button class="btn b">Hapus</button></form>
         {% endif %}
+        {% if k.tahan %}<form method="post" action="/kalender/{{k.id}}/lanjut"><button class="btn">▶ Lanjutkan</button></form>
+        {% elif ap.aktif and k.p_status in (none, '', 'terjadwal') and k.jadwal > sekarang and k.status != 'Diposting manual' %}<form method="post" action="/kalender/{{k.id}}/tahan"><button class="btn">✋ Tahan</button></form>{% endif %}
       </div>
     </div>
   {% endfor %}

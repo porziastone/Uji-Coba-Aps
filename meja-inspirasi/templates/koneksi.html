@@ -34,6 +34,46 @@
   <button class="btn p" style="margin-top:10px">Sambungkan</button>
 </form>
 
+<div class="card" id="google">
+  <div class="eyebrow">Google Drive & Sheets</div>
+  {% if gc.refresh_token %}
+  <h2>Tersambung ke Google ✓ <span class="mut sm">{{gc.email}}</span></h2>
+  <p class="mut">Tempel link worksheet jadwal (Google Sheets) dan link <b>folder induk</b> di Google Drive. Aplikasi menyinkronkan worksheet setiap 3 jam, mengambil foto/video asli dari folder, dan menyimpan hasil AI & video Reel ke folder itu.</p>
+  <form method="post" action="/google/atur" autocomplete="off">
+    <label class="f" for="sheet_url">Link Google Sheets (worksheet jadwal)</label>
+    <input type="url" id="sheet_url" name="sheet_url" value="{{gc.sheet_url or ''}}" placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=…">
+    <div class="hint">Buka tab worksheet yang dipakai, lalu salin alamat dari browser (yang ada <b>#gid=</b>), supaya tab yang tepat yang dibaca.</div>
+    <label class="f" for="folder_url">Link folder induk Google Drive</label>
+    <input type="url" id="folder_url" name="folder_url" value="{{gc.folder_url or ''}}" placeholder="https://drive.google.com/drive/folders/…">
+    <div class="hint">Di dalamnya buat subfolder sesuai kolom <b>Folder Drive</b> (mis. “Minggu 2 (11-17 Jan)”). Foto/video asli diberi nama berawalan nomor konten, mis. <b>31 - 21 Jan - Stok Slab.jpg</b>, <b>31 - … (2).jpg</b> untuk carousel.</div>
+    <button class="btn p" style="margin-top:10px">Simpan & cek</button>
+  </form>
+  {% if gc.sinkron_pesan %}<p class="sm mut" style="margin-top:8px">Sinkron terakhir: {{gc.sinkron_pesan}}</p>{% endif %}
+  <div class="row" style="margin-top:8px">
+    <a class="btn" href="/google/masuk">Sambungkan ulang</a>
+    <form method="post" action="/google/putus" onsubmit="return confirm('Putuskan Google?')"><button class="btn b">Putuskan</button></form>
+  </div>
+  {% else %}
+  <h2>Sambungkan Google Drive & Sheets</h2>
+  <p class="mut">Sekali saja: buat “kunci aplikasi” di Google Cloud (gratis), tempel di sini, lalu login dengan Gmail Anda.</p>
+  <ol class="sm" style="line-height:1.7">
+    <li>Buka <b>console.cloud.google.com</b> → buat project (mis. “Meja Inspirasi”).</li>
+    <li><b>APIs & Services → Library</b> → cari <b>Google Drive API</b> → <b>Enable</b>.</li>
+    <li><b>OAuth consent screen</b> → External → isi nama aplikasi & email → simpan → klik <b>Publish app</b> (supaya sambungan tidak putus tiap 7 hari).</li>
+    <li><b>Credentials → Create credentials → OAuth client ID</b> → jenis <b>Web application</b> → di <b>Authorized redirect URIs</b> tempel alamat ini:<br><code style="user-select:all">{{google_kembali}}</code></li>
+    <li>Salin <b>Client ID</b> dan <b>Client Secret</b> ke kolom di bawah, lalu klik <b>Simpan & sambungkan</b>. Saat login, Google menampilkan “aplikasi belum diverifikasi”: klik <b>Lanjutan → Buka (tidak aman)</b>, ini aplikasi milik Anda sendiri. Centang izin Google Drive.</li>
+  </ol>
+  <form method="post" action="/google/kunci" autocomplete="off">
+    <label class="f" for="client_id">Client ID</label>
+    <input type="text" id="client_id" name="client_id" value="{{gc.client_id or ''}}" placeholder="….apps.googleusercontent.com">
+    <label class="f" for="client_secret">Client Secret {{'(kosongkan bila tetap)' if gc.client_secret}}</label>
+    <input type="password" id="client_secret" name="client_secret" autocomplete="new-password" placeholder="GOCSPX-…">
+    <button class="btn p" style="margin-top:10px">Simpan & sambungkan</button>
+  </form>
+  {% endif %}
+  <p class="hint">Client Secret & kunci Google disimpan di server Meja Inspirasi, hanya untuk akun {{akun}}. Jangan kirim ke siapa pun, termasuk ke chat.</p>
+</div>
+
 <div class="card" id="ai">
   <div class="eyebrow">Kunci AI</div>
   {% set gem = akses.gemini_key or akses.penyedia == 'gemini' %}{# sama dengan ai.pakai_gemini #}
