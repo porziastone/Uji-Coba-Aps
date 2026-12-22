@@ -296,40 +296,147 @@ def siapkan_untuk_ig(path):
     return out
 
 
+MAKS_FOTO = 10  # batas carousel Instagram & Facebook
+
+
+def foto_posting(p):
+    """Daftar ID foto sebuah posting, berurutan (carousel), atau satu foto untuk posting lama."""
+    try:
+        ids = json.loads(p["foto_ids"] or "[]") if "foto_ids" in p.keys() else []
+    except ValueError:
+        ids = []
+    return [int(i) for i in ids] or ([p["foto_id"]] if p["foto_id"] else [])
+
+
+def alt_per_foto(alt, n):
+    """Alt text untuk n foto: satu foto memakai seluruh teks, carousel satu baris per foto."""
+    baris = [" ".join(b.split()) for b in (alt or "").splitlines()]
+    if n == 1:
+        return [" ".join(" ".join(baris).split())]
+    baris = [b for b in baris if b]
+    return (baris + [""] * n)[:n]
+
+
+def _kirim_alt(jalur, isi, kunci, hasil, label, **kw):
+    """POST ke Meta; bila alt text ditolak, kirim ulang tanpa alt text supaya posting tetap jalan."""
+    try:
+        return _buka_dan_kirim(jalur, isi, kw)
+    except GagalMeta:
+        if not isi.pop(kunci, None):
+            raise
+        j = _buka_dan_kirim(jalur, isi, kw)
+        catatan = f"{label}: alt text tidak diterima, foto dikirim tanpa alt text."
+        if catatan not in hasil:
+            hasil.append(catatan)
+        return j
+
+
+def _buka_dan_kirim(jalur, isi, kw):
+    if "berkas" in kw:
+        with open(kw["berkas"], "rb") as fh:
+            return meta("POST", jalur, data=dict(isi), files={"source": fh})
+    return meta("POST", jalur, data=dict(isi))
+
+
+def _tunggu_ig(wadah, tok):
+    for _ in range(30):
+        st = meta("GET", wadah, params={"fields": "status_code", "access_token": tok}).get("status_code")
+        if st == "FINISHED":
+            return
+        if st == "ERROR":
+            raise GagalMeta("Instagram menolak foto ini (cek ukuran/format).")
+        time.sleep(3)
+    raise GagalMeta("Instagram terlalu lama memproses foto. Coba kirim ulang.")
+
+
+def _kirim_fb(page, tok, path_list, alts, caption, hasil):
+    """Satu foto: posting foto biasa. Banyak foto: unggah tersembunyi lalu satukan dalam satu posting."""
+    if len(path_list) == 1:
+        isi = {"caption": caption, "access_token": tok}
+        if alts[0]:
+            isi["alt_text_custom"] = alts[0]
+        j = _kirim_alt(f"{page}/photos", isi, "alt_text_custom", hasil, "Facebook", berkas=path_list[0])
+        return j.get("post_id") or j.get("id")
+    lampiran = {}
+    for i, (path, alt) in enumerate(zip(path_list, alts)):
+        isi = {"published": "false", "access_token": tok}
+        if alt:
+            isi["alt_text_custom"] = alt
+        fid = _kirim_alt(f"{page}/photos", isi, "alt_text_custom", hasil, "Facebook", berkas=path)["id"]
+        lampiran[f"attached_media[{i}]"] = json.dumps({"media_fbid": fid})
+    return meta("POST", f"{page}/feed", data={"message": caption, "access_token": tok, **lampiran})["id"]
+
+
+def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
+    """IG butuh alamat foto online: tiap foto dititipkan dulu sebagai foto tersembunyi di Page."""
+    titipan, jpgs = [], []
+    try:
+        wadah_anak = []
+        for path, alt in zip(path_list, alts):
+            jpg = siapkan_untuk_ig(path)
+            if jpg != path:
+                jpgs.append(jpg)
+            with open(jpg, "rb") as fh:
+                tmp_id = meta("POST", f"{page}/photos", data={"published": "false", "access_token": tok},
+                              files={"source": fh})["id"]
+            titipan.append(tmp_id)
+            src = meta("GET", tmp_id, params={"fields": "images", "access_token": tok})["images"][0]["source"]
+            isi = {"image_url": src, "access_token": tok}
+            if len(path_list) == 1:
+                isi["caption"] = caption
+            else:
+                isi["is_carousel_item"] = "true"
+            if alt:
+                isi["alt_text"] = alt
+            w = _kirim_alt(f"{ig}/media", isi, "alt_text", hasil, "Instagram")["id"]
+            _tunggu_ig(w, tok)
+            wadah_anak.append(w)
+        if len(wadah_anak) == 1:
+            wadah = wadah_anak[0]
+        else:
+            wadah = meta("POST", f"{ig}/media", data={"media_type": "CAROUSEL", "children": ",".join(wadah_anak),
+                                                     "caption": caption, "access_token": tok})["id"]
+            _tunggu_ig(wadah, tok)
+        return meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"]
+    finally:
+        for jpg in jpgs:  # JPG sementara selalu dihapus, berhasil atau gagal
+            try:
+                os.remove(jpg)
+            except OSError:
+                pass
+        for tmp_id in titipan:
+            try:
+                meta("DELETE", tmp_id, params={"access_token": tok})
+            except GagalMeta:
+                pass
+
+
 def terbitkan(pid):
-    """Kirim satu posting (brand aktif) ke FB dan/atau IG. Mengembalikan (status, pesan)."""
+    """Kirim satu posting (brand aktif) ke FB dan/atau IG, satu foto atau carousel. Mengembalikan (status, pesan)."""
     c = toko.Db()
     p = c.execute("select * from posting where id=?", (pid,)).fetchone()
-    f = c.execute("select * from foto where id=?", (p["foto_id"],)).fetchone()
+    path_list = []
+    for i in foto_posting(p):
+        f = c.execute("select * from foto where id=?", (i,)).fetchone()
+        path_list.append(toko.jalur("foto", f["file"]) if f else None)
     cfg = baca_cfg()
     tok, page, ig = cfg.get("page_token"), cfg.get("page_id"), cfg.get("ig_id")
     hasil, ok, fb_id, ig_id = [], 0, p["fb_id"], p["ig_id"]
-    path = toko.jalur("foto", f["file"]) if f else None
     target = int(p["ke_fb"]) + int(p["ke_ig"])
     if not tok:
         hasil.append("Belum tersambung ke Facebook. Buka menu Koneksi.")
-    elif not path or not os.path.exists(path):
-        hasil.append("Foto tidak ditemukan di galeri.")
+    elif not path_list or any(not x or not os.path.exists(x) for x in path_list):
+        hasil.append("Foto tidak ditemukan di galeri." if len(path_list) <= 1 else
+                     "Salah satu foto carousel tidak ditemukan di galeri.")
     else:
         # yang sudah terkirim sebelumnya tidak dikirim dua kali
         ok += int(bool(p["ke_fb"] and fb_id)) + int(bool(p["ke_ig"] and ig_id))
-        alt = (p["alt"] if "alt" in p.keys() else "") or ""
+        alts = alt_per_foto(p["alt"] if "alt" in p.keys() else "", len(path_list))
+        jenis = f" (carousel {len(path_list)} foto)" if len(path_list) > 1 else ""
         if p["ke_fb"] and not fb_id:
             try:
-                isi = {"caption": p["cap_fb"], "access_token": tok}
-                if alt:
-                    isi["alt_text_custom"] = alt
-                try:
-                    with open(path, "rb") as fh:
-                        j = meta("POST", f"{page}/photos", data=isi, files={"source": fh})
-                except GagalMeta:
-                    if not isi.pop("alt_text_custom", None):
-                        raise
-                    with open(path, "rb") as fh:  # alt text ditolak: kirim tanpa alt text
-                        j = meta("POST", f"{page}/photos", data=isi, files={"source": fh})
-                    hasil.append("Facebook: alt text tidak diterima, foto dikirim tanpa alt text.")
-                fb_id = j.get("post_id") or j.get("id")
-                hasil.append("Facebook: terkirim ✓")
+                fb_id = _kirim_fb(page, tok, path_list, alts, p["cap_fb"], hasil)
+                hasil.append(f"Facebook: terkirim{jenis} ✓")
                 ok += 1
             except GagalMeta as e:
                 hasil.append(f"Facebook gagal: {e}")
@@ -337,47 +444,12 @@ def terbitkan(pid):
             if not ig:
                 hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
             else:
-                tmp_id, jpg = None, None
                 try:
-                    jpg = siapkan_untuk_ig(path)
-                    # IG butuh alamat foto online: titipkan dulu sebagai foto tersembunyi di Page.
-                    with open(jpg, "rb") as fh:
-                        tmp_id = meta("POST", f"{page}/photos", data={"published": "false", "access_token": tok},
-                                      files={"source": fh})["id"]
-                    src = meta("GET", tmp_id, params={"fields": "images", "access_token": tok})["images"][0]["source"]
-                    isi = {"image_url": src, "caption": p["cap_ig"] or p["cap_fb"], "access_token": tok}
-                    if alt:
-                        isi["alt_text"] = alt
-                    try:
-                        wadah = meta("POST", f"{ig}/media", data=isi)["id"]
-                    except GagalMeta:
-                        if not isi.pop("alt_text", None):
-                            raise
-                        wadah = meta("POST", f"{ig}/media", data=isi)["id"]  # alt text ditolak: tanpa alt text
-                        hasil.append("Instagram: alt text tidak diterima, foto dikirim tanpa alt text.")
-                    for _ in range(20):
-                        st = meta("GET", wadah, params={"fields": "status_code", "access_token": tok}).get("status_code")
-                        if st == "FINISHED":
-                            break
-                        if st == "ERROR":
-                            raise GagalMeta("Instagram menolak foto ini (cek ukuran/format).")
-                        time.sleep(3)
-                    ig_id = meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"]
-                    hasil.append("Instagram: terkirim ✓")
+                    ig_id = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil)
+                    hasil.append(f"Instagram: terkirim{jenis} ✓")
                     ok += 1
                 except GagalMeta as e:
                     hasil.append(f"Instagram gagal: {e}")
-                finally:
-                    if jpg and jpg != path:  # JPG sementara selalu dihapus, berhasil atau gagal
-                        try:
-                            os.remove(jpg)
-                        except OSError:
-                            pass
-                    if tmp_id:
-                        try:
-                            meta("DELETE", tmp_id, params={"access_token": tok})
-                        except GagalMeta:
-                            pass
     status = "terkirim" if ok == target else ("sebagian" if ok else "gagal")
     c.execute("update posting set status=?, hasil=?, fb_id=?, ig_id=? where id=?",
               (status, "\n".join(hasil), fb_id, ig_id, pid))
@@ -469,7 +541,7 @@ def galeri():
 def hapus_foto(fid):
     d = db()
     f = d.execute("select * from foto where id=?", (fid,)).fetchone()
-    dipakai = d.execute("select count(*) from posting where foto_id=? and status='terjadwal'", (fid,)).fetchone()[0]
+    dipakai = any(fid in foto_posting(p) for p in d.execute("select * from posting where status='terjadwal'"))
     if f and not dipakai:
         toko.hapus("foto", f["file"])
         d.execute("delete from foto where id=?", (fid,))
@@ -498,18 +570,21 @@ def posting_baru():
     d = db()
     if request.method == "POST":
         fm = request.form
-        fid = None
-        baru = simpan_foto([request.files.get("foto")])
-        if baru:
-            fid = baru[0]
-        elif fm.get("foto_id"):
-            fid = int(fm["foto_id"])
+        # urutan foto: pilihan dari galeri (sesuai urutan klik), lalu foto yang baru diupload
+        ada = {r[0] for r in d.execute("select id from foto")}
+        ids = []
+        for x in fm.get("urutan", "").split(","):
+            if x.strip().isdigit() and int(x) in ada and int(x) not in ids:
+                ids.append(int(x))
+        ids += simpan_foto(request.files.getlist("foto"))
         ke_fb, ke_ig = int("fb" in fm), int("ig" in fm)
         cap_fb, cap_ig = fm.get("cap_fb", "").strip(), fm.get("cap_ig", "").strip()
-        alt = " ".join(fm.get("alt", "").split())[:1000]
+        alt = "\n".join(" ".join(b.split()) for b in fm.get("alt", "").splitlines()).strip()[:2000]
         salah = []
-        if not fid:
-            salah.append("Pilih atau upload satu foto.")
+        if not ids:
+            salah.append("Pilih atau upload minimal satu foto.")
+        if len(ids) > MAKS_FOTO:
+            salah.append(f"Carousel maksimal {MAKS_FOTO} foto. Sekarang terpilih {len(ids)}.")
         if not (ke_fb or ke_ig):
             salah.append("Pilih minimal Facebook atau Instagram.")
         if not cap_fb:
@@ -525,10 +600,11 @@ def posting_baru():
             for s in salah:
                 flash(s, "b")
             fotos = d.execute("select * from foto order by id desc").fetchall()
-            return render_template("posting.html", fotos=fotos, f=fm, hal="posting")
-        cur = d.execute("insert into posting(foto_id,cap_fb,cap_ig,alt,ke_fb,ke_ig,jadwal,status,dibuat) "
-                        "values(?,?,?,?,?,?,?,?,?)",
-                        (fid, cap_fb, cap_ig, alt, ke_fb, ke_ig, jadwal,
+            ulang = {**fm.to_dict(), "urutan": ",".join(map(str, ids))}  # foto yang sudah diupload tetap terpilih
+            return render_template("posting.html", fotos=fotos, f=ulang, hal="posting")
+        cur = d.execute("insert into posting(foto_id,foto_ids,cap_fb,cap_ig,alt,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?,?,?)",
+                        (ids[0], json.dumps(ids), cap_fb, cap_ig, alt, ke_fb, ke_ig, jadwal,
                          "mengirim" if fm.get("kapan") == "sekarang" else "terjadwal", sekarang()))
         d.commit()
         if fm.get("kapan") == "sekarang":
@@ -675,6 +751,7 @@ def tgl_indo(iso):
 
 
 app.jinja_env.filters["tgl"] = tgl_indo
+app.jinja_env.filters["jml_foto"] = lambda p: len(foto_posting(p))
 
 
 def biaya_bulan_ini(d):
