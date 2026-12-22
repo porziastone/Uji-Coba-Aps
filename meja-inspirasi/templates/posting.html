@@ -31,6 +31,9 @@ Foto yang disarankan: {{f.saran_foto}}</div>{% endif %}
   <label class="f" for="alt">Alt text foto <span class="mut sm">(opsional · deskripsi foto untuk tunanetra, ikut terkirim ke Instagram & Facebook · carousel: satu baris per foto, sesuai urutan)</span></label>
   <textarea id="alt" name="alt" rows="2" maxlength="2000" placeholder="Contoh: Kolam renang dari kontainer di halaman villa, dinding luarnya bermural bawah laut">{{f.alt or ''}}</textarea>
 
+  <label class="f" for="komentar">Komentar pertama <span class="mut sm">(opsional · dikirim otomatis dari akun Anda setelah posting tayang)</span></label>
+  <textarea id="komentar" name="komentar" rows="3" maxlength="2200" placeholder="Contoh: Info lengkap produk 👇 …">{{f.komentar or ''}}</textarea>
+
   <h2 style="margin-top:24px">3. Terbit ke</h2>
   <label class="chk"><input type="checkbox" name="fb" {{'checked' if f.fb}}> Facebook</label>
   <label class="chk"><input type="checkbox" name="ig" {{'checked' if f.ig}}> Instagram</label>

@@ -411,6 +411,16 @@ def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
                 pass
 
 
+def _komentar_pertama(label, obj_id, teks, tok, izin):
+    """Komentar pertama dari akun brand. Gagal di sini tidak membatalkan posting yang sudah tayang."""
+    try:
+        meta("POST", f"{obj_id}/comments", data={"message": teks, "access_token": tok})
+        return f"{label}: komentar pertama ✓"
+    except GagalMeta as e:
+        return (f"{label}: komentar pertama gagal ({e}). Bila soal izin: tambahkan izin {izin} di aplikasi Meta, "
+                "buat kunci akses baru, lalu sambungkan ulang. Sementara, tempel komentarnya manual.")
+
+
 def terbitkan(pid):
     """Kirim satu posting (brand aktif) ke FB dan/atau IG, satu foto atau carousel. Mengembalikan (status, pesan)."""
     c = toko.Db()
@@ -433,11 +443,14 @@ def terbitkan(pid):
         ok += int(bool(p["ke_fb"] and fb_id)) + int(bool(p["ke_ig"] and ig_id))
         alts = alt_per_foto(p["alt"] if "alt" in p.keys() else "", len(path_list))
         jenis = f" (carousel {len(path_list)} foto)" if len(path_list) > 1 else ""
+        komentar = ((p["komentar"] if "komentar" in p.keys() else "") or "").strip()
         if p["ke_fb"] and not fb_id:
             try:
                 fb_id = _kirim_fb(page, tok, path_list, alts, p["cap_fb"], hasil)
                 hasil.append(f"Facebook: terkirim{jenis} ✓")
                 ok += 1
+                if komentar:
+                    hasil.append(_komentar_pertama("Facebook", fb_id, komentar, tok, "pages_manage_engagement"))
             except GagalMeta as e:
                 hasil.append(f"Facebook gagal: {e}")
         if p["ke_ig"] and not ig_id:
@@ -448,6 +461,8 @@ def terbitkan(pid):
                     ig_id = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil)
                     hasil.append(f"Instagram: terkirim{jenis} ✓")
                     ok += 1
+                    if komentar:
+                        hasil.append(_komentar_pertama("Instagram", ig_id, komentar, tok, "instagram_manage_comments"))
                 except GagalMeta as e:
                     hasil.append(f"Instagram gagal: {e}")
     status = "terkirim" if ok == target else ("sebagian" if ok else "gagal")
@@ -580,6 +595,7 @@ def posting_baru():
         ke_fb, ke_ig = int("fb" in fm), int("ig" in fm)
         cap_fb, cap_ig = fm.get("cap_fb", "").strip(), fm.get("cap_ig", "").strip()
         alt = "\n".join(" ".join(b.split()) for b in fm.get("alt", "").splitlines()).strip()[:2000]
+        komentar = fm.get("komentar", "").strip()[:2200]
         salah = []
         if not ids:
             salah.append("Pilih atau upload minimal satu foto.")
@@ -602,9 +618,9 @@ def posting_baru():
             fotos = d.execute("select * from foto order by id desc").fetchall()
             ulang = {**fm.to_dict(), "urutan": ",".join(map(str, ids))}  # foto yang sudah diupload tetap terpilih
             return render_template("posting.html", fotos=fotos, f=ulang, hal="posting")
-        cur = d.execute("insert into posting(foto_id,foto_ids,cap_fb,cap_ig,alt,ke_fb,ke_ig,jadwal,status,dibuat) "
-                        "values(?,?,?,?,?,?,?,?,?,?)",
-                        (ids[0], json.dumps(ids), cap_fb, cap_ig, alt, ke_fb, ke_ig, jadwal,
+        cur = d.execute("insert into posting(foto_id,foto_ids,cap_fb,cap_ig,alt,komentar,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?,?,?,?)",
+                        (ids[0], json.dumps(ids), cap_fb, cap_ig, alt, komentar, ke_fb, ke_ig, jadwal,
                          "mengirim" if fm.get("kapan") == "sekarang" else "terjadwal", sekarang()))
         d.commit()
         if fm.get("kapan") == "sekarang":
@@ -751,6 +767,7 @@ def tgl_indo(iso):
 
 
 app.jinja_env.filters["tgl"] = tgl_indo
+app.jinja_env.filters["bulan"] = lambda ym: "Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember".split()[int(ym[5:7]) - 1] + " " + ym[:4]
 app.jinja_env.filters["jml_foto"] = lambda p: len(foto_posting(p))
 
 
@@ -1023,6 +1040,168 @@ def berkas_video(nama):
 @app.route("/berkas-suara/<path:nama>")
 def berkas_suara(nama):
     return kirim_berkas("suara", nama)
+
+
+# ---------------------------------------------------------------- kalender konten (rencana bulanan)
+BULAN_ID = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "mei": 5, "may": 5, "jun": 6, "jul": 7, "agu": 8, "ags": 8,
+            "aug": 8, "sep": 9, "okt": 10, "oct": 10, "nov": 11, "des": 12, "dec": 12}
+KOLOM_CSV = {  # kolom kalender -> kata kunci judul kolom di CSV (huruf kecil)
+    "nomor": ["no"], "jadwal": ["tanggal", "jadwal"], "format": ["format"], "topik": ["produk", "topik"],
+    "target": ["target"], "bahan": ["bahan"], "prompt": ["prompt", "panduan"], "caption": ["caption"],
+    "komentar": ["komentar"], "status": ["status"], "folder": ["folder"], "nama_file": ["nama file"],
+    "catatan": ["catatan"],
+}
+
+
+def baca_tanggal(teks):
+    """'Jumat, 1 Jan 2027 · 19.00' -> '2027-01-01T19:00'. Kosong bila tidak terbaca."""
+    m = re.search(r"(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\D+(\d{1,2})[.:](\d{2})", teks or "")
+    if not m or m.group(2)[:3].lower() not in BULAN_ID:
+        return ""
+    try:
+        return dt.datetime(int(m.group(3)), BULAN_ID[m.group(2)[:3].lower()], int(m.group(1)),
+                           int(m.group(4)), int(m.group(5))).strftime("%Y-%m-%dT%H:%M")
+    except ValueError:
+        return ""
+
+
+def baca_csv_kalender(isi):
+    """Baris CSV jadwal konten -> daftar dict kolom kalender. Judul kolom dicocokkan dengan kata kunci."""
+    import csv
+    import io
+    teks = isi.decode("utf-8-sig", errors="replace")
+    pemisah = ";" if teks.split("\n", 1)[0].count(";") > teks.split("\n", 1)[0].count(",") else ","
+    baris = list(csv.reader(io.StringIO(teks), delimiter=pemisah))
+    if not baris:
+        return [], []
+    judul = [j.strip().lower() for j in baris[0]]
+    peta = {}
+    for kol, kunci in KOLOM_CSV.items():
+        for i, j in enumerate(judul):
+            if i in peta.values():
+                continue
+            if (j == "no" if kunci == ["no"] else any(k in j for k in kunci)):
+                peta[kol] = i
+                break
+    hasil, salah = [], []
+    for n, r in enumerate(baris[1:], start=2):
+        if not any(x.strip() for x in r):
+            continue
+        d = {k: (r[i].strip() if i < len(r) else "") for k, i in peta.items()}
+        d["jadwal"] = baca_tanggal(d.get("jadwal", ""))
+        if not d["jadwal"]:
+            salah.append(f"Baris {n}: tanggal & jam tidak terbaca.")
+            continue
+        hasil.append(d)
+    if "caption" not in peta:
+        salah.insert(0, "Kolom 'Caption' tidak ditemukan di file.")
+    return hasil, salah
+
+
+def status_kalender(k):
+    """Status yang ditampilkan: ikut posting bila sudah dijadwalkan, selain itu status dari CSV."""
+    if k["p_status"]:
+        return {"terjadwal": "Terjadwal", "mengirim": "Sedang dikirim", "terkirim": "Terkirim",
+                "sebagian": "Sebagian terkirim", "gagal": "Gagal"}.get(k["p_status"], k["p_status"])
+    return k["status"] or "Belum"
+
+
+@app.route("/kalender", methods=["GET", "POST"])
+def kalender():
+    d = db()
+    if request.method == "POST":
+        f = request.files.get("csv")
+        if not f or not f.filename.lower().endswith(".csv"):
+            flash("Pilih file CSV (dari Google Sheets: File → Download → CSV).", "b")
+            return redirect(url_for("kalender"))
+        rows, salah = baca_csv_kalender(f.read())
+        baru = ubah = lewat = 0
+        kolom = list(KOLOM_CSV)
+        for r in rows:
+            ada = d.execute("select id, posting_id from kalender where jadwal=? and topik=?",
+                            (r["jadwal"], r.get("topik", ""))).fetchone()
+            nilai = [r.get(k, "") for k in kolom]
+            if not ada:
+                d.execute(f"insert into kalender({','.join(kolom)},dibuat) values({','.join('?' * (len(kolom) + 1))})",
+                          (*nilai, sekarang()))
+                baru += 1
+            elif ada["posting_id"] and d.execute("select 1 from posting where id=?", (ada["posting_id"],)).fetchone():
+                lewat += 1  # sudah dijadwalkan: jangan diubah diam-diam
+            else:
+                d.execute(f"update kalender set {','.join(k + '=?' for k in kolom)}, posting_id=null where id=?",
+                          (*nilai, ada["id"]))
+                ubah += 1
+        d.commit()
+        pesan = f"Impor selesai: {baru} konten baru, {ubah} diperbarui"
+        pesan += f", {lewat} dilewati karena sudah dijadwalkan." if lewat else "."
+        flash(pesan, "ok" if rows else "b")
+        for x in salah[:5]:
+            flash(x, "w")
+        return redirect(url_for("kalender", bulan=rows[0]["jadwal"][:7] if rows else None))
+    semua = d.execute("select k.*, p.status as p_status, p.hasil as p_hasil, p.foto_ids as p_foto_ids, "
+                      "p.foto_id as p_foto_id from kalender k left join posting p on p.id=k.posting_id "
+                      "order by k.jadwal").fetchall()
+    bulan_ada = sorted({k["jadwal"][:7] for k in semua})
+    bulan = request.args.get("bulan") or next((b for b in bulan_ada if b >= sekarang()[:7]),
+                                              bulan_ada[-1] if bulan_ada else "")
+    minggu = {}
+    for k in semua:
+        if k["jadwal"][:7] != bulan:
+            continue
+        tgl = int(k["jadwal"][8:10])
+        ke = min((tgl - 1) // 7 + 1, 4) if tgl <= 31 else 4
+        minggu.setdefault(ke, []).append(k)
+    foto = {r["id"]: r["file"] for r in d.execute("select id, file from foto")}
+    return render_template("kalender.html", minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto,
+                           status_kalender=status_kalender, sekarang=sekarang(), hal="kalender",
+                           json=json)
+
+
+@app.post("/kalender/<int:kid>/<aksi>")
+def aksi_kalender(kid, aksi):
+    d = db()
+    k = d.execute("select * from kalender where id=?", (kid,)).fetchone()
+    if not k:
+        abort(404)
+    balik = redirect(url_for("kalender", bulan=k["jadwal"][:7]) + f"#k{kid}")
+    if aksi == "unggah":
+        ada = k["posting_id"] and d.execute("select status from posting where id=?", (k["posting_id"],)).fetchone()
+        if ada and ada["status"] != "gagal":
+            flash("Konten ini sudah dijadwalkan. Batalkan dulu di Jadwal & riwayat bila ingin mengganti foto.", "w")
+            return balik
+        ids = simpan_foto(sorted(request.files.getlist("foto"), key=lambda x: (x.filename or "").lower()))
+        fm = request.form
+        ke_fb, ke_ig = int("fb" in fm), int("ig" in fm)
+        if not ids or len(ids) > MAKS_FOTO or not (ke_fb or ke_ig) or not (k["caption"] or "").strip():
+            flash("Unggah 1–10 foto (JPG/PNG), pilih Facebook atau Instagram, dan pastikan caption terisi.", "b")
+            return balik
+        jadwal = k["jadwal"] if k["jadwal"] > sekarang() else sekarang()
+        if ada:  # posting gagal sebelumnya diganti yang baru
+            d.execute("delete from posting where id=?", (k["posting_id"],))
+        cur = d.execute("insert into posting(foto_id,foto_ids,cap_fb,cap_ig,alt,komentar,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?,?,?,?)",
+                        (ids[0], json.dumps(ids), k["caption"].strip(), "", fm.get("alt", "").strip()[:2000],
+                         (k["komentar"] or "").strip(), ke_fb, ke_ig, jadwal, "terjadwal", sekarang()))
+        d.execute("update kalender set posting_id=? where id=?", (cur.lastrowid, kid))
+        d.commit()
+        if jadwal == sekarang():
+            flash("Jadwalnya sudah lewat, jadi posting dikirim dalam 1 menit ke depan.", "w")
+        else:
+            flash(f"Terjadwal: {tgl_indo(jadwal)} jam {jadwal[11:]}. Akan terkirim otomatis.", "ok")
+    elif aksi == "manual":
+        d.execute("update kalender set status='Diposting manual' where id=?", (kid,))
+        d.commit()
+        flash("Ditandai sudah diposting manual.", "ok")
+    elif aksi == "status":
+        st = request.form.get("status", "")
+        if st in ("Belum", "Siap Render", "Selesai", "Diposting manual"):
+            d.execute("update kalender set status=? where id=?", (st, kid))
+            d.commit()
+    elif aksi == "hapus":
+        d.execute("delete from kalender where id=?", (kid,))
+        d.commit()
+        flash("Baris kalender dihapus (posting yang sudah terjadwal tidak ikut terhapus).", "ok")
+    return balik
 
 
 @app.route("/segera/<nama>")

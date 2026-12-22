@@ -171,9 +171,13 @@ def siapkan_db(b):
           status text, catatan text, biaya {nyata}, dibuat text)""",
         f"""create table if not exists video(id {idk}, usulan_id integer, naskah text, foto text, vo text,
           musik text, status text, progres {nyata}, pesan text, file text, biaya {nyata}, dibuat text)""",
+        f"""create table if not exists kalender(id {idk}, nomor text, jadwal text, format text, topik text,
+          target text, bahan text, prompt text, caption text, komentar text, status text, folder text,
+          nama_file text, catatan text, posting_id integer, dibuat text)""",
     ]
     tambahan = ["alter table posting add column alt text",  # kolom baru untuk database lama
-                "alter table posting add column foto_ids text"]  # carousel: daftar ID foto (JSON)
+                "alter table posting add column foto_ids text",  # carousel: daftar ID foto (JSON)
+                "alter table posting add column komentar text"]  # komentar pertama setelah posting tayang
     if PAKAI_PG:
         k = _ambil_kolam().getconn()
         try:
