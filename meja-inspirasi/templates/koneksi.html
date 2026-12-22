@@ -80,7 +80,7 @@
 </div>
 
 <div class="card">
-  <h2>GetRun{% if akses.api_key %} <span class="tag {{'ok' if not gem else ''}}">{{'dipakai' if not gem else 'tersimpan'}}</span>{% endif %}</h2>
+  <h2>GetRun{% if akses.api_key %} <span class="tag ok">{{'dipakai untuk teks & gambar' if not gem else 'dipakai untuk gambar (Render AI)'}}</span>{% endif %}</h2>
   <p class="mut sm">Masuk ke getrun.id, isi saldo (bisa QRIS), buat API key, lalu tempel di sini. Bila Gemini yang dipakai, suara narasi video juga lewat Gemini; bagian suara di bawah ini hanya untuk GetRun.</p>
   <form method="post" autocomplete="off">
     <input type="hidden" name="aksi" value="kunci_ai">

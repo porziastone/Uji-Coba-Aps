@@ -241,8 +241,80 @@ def rasio_dari_teks(teks, awal="4:5"):
     return m.group(1) if m and m.group(1) in RASIO_GAMBAR else awal
 
 
+GETRUN_GAMBAR = "seedream/5-5-text-to-image"          # ± Rp226 per gambar
+GETRUN_GAMBAR_REF = "seedream/5-5-image-to-image"     # ± Rp317 per gambar, memakai foto contoh
+_RASIO_SEEDREAM = ("1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2", "21:9")
+
+
+def penyedia_gambar(akses):
+    akses = akses or {}
+    return "getrun" if akses.get("api_key") else "gemini" if akses.get("gemini_key") else ""
+
+
+def _potong_rasio(img, rasio):
+    """Potong tengah gambar ke rasio yang diminta (mis. 3:4 -> 4:5 untuk Feed Instagram)."""
+    w, h = img.size
+    a, b = (int(x) for x in rasio.split(":"))
+    target = a / b
+    if abs(w / h - target) < 0.01:
+        return img
+    if w / h > target:
+        nw = int(h * target)
+        return img.crop(((w - nw) // 2, 0, (w - nw) // 2 + nw, h))
+    nh = int(w / target)
+    return img.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
+
+
+def _gambar_getrun(akses, prompt, rasio, folder, referensi=None):
+    import io
+    from PIL import Image
+    kirim = rasio if rasio in _RASIO_SEEDREAM else {"4:5": "3:4", "5:4": "4:3"}.get(rasio, "1:1")
+    masukan = {"prompt": prompt[:4900], "aspect_ratio": kirim}
+    model = GETRUN_GAMBAR
+    if referensi:
+        with open(referensi, "rb") as fh:  # foto contoh diunggah dulu supaya punya alamat online
+            up = _minta("POST", "/uploads", akses, headers={"Content-Type": None},
+                        files={"file": (os.path.basename(referensi), fh)}, timeout=120)
+        if not up.get("url"):
+            raise GagalAI("Foto contoh batu gagal diunggah ke GetRun. Coba lagi tanpa foto contoh.")
+        masukan["image_urls"] = [up["url"]]
+        masukan["prompt"] = (prompt + "\nUse the stone pattern, color and texture from the reference photo accurately.")[:4900]
+        model = GETRUN_GAMBAR_REF
+    tugas = _minta("POST", "/tasks", akses, headers={"Idempotency-Key": uuid.uuid4().hex},
+                   json={"model": model, "input": masukan})
+    tid = tugas.get("id") or tugas.get("task_id")
+    if not tid:
+        raise GagalAI("GetRun tidak memberi nomor tugas gambar. Coba lagi.")
+    for _ in range(80):  # tunggu maksimal ±4 menit
+        t = _minta("GET", f"/tasks/{tid}", akses, timeout=30)
+        st = t.get("status")
+        if st == "succeeded":
+            try:
+                isi = requests.get(t["output"]["urls"][0], timeout=120)
+                isi.raise_for_status()
+            except (KeyError, IndexError, TypeError, requests.RequestException):
+                raise GagalAI("Gambar selesai tetapi gagal diunduh dari GetRun. Coba lagi.")
+            img = _potong_rasio(Image.open(io.BytesIO(isi.content)).convert("RGB"), rasio)
+            nama = f"ai_{uuid.uuid4().hex[:10]}.jpg"
+            img.save(os.path.join(folder, nama), "JPEG", quality=92)
+            harga = float((t.get("price") or {}).get("final") or 0)
+            return nama, f"{model} (Rp {harga:,.0f})".replace(",", ".")
+        if st in ("failed", "cancelled"):
+            e = t.get("error") or {}
+            raise GagalAI(f"GetRun gagal membuat gambar (tidak ditagih): {e.get('message') or e.get('code') or st}")
+        time.sleep(3)
+    raise GagalAI("Pembuatan gambar di GetRun terlalu lama. Coba lagi nanti.")
+
+
 def gambar(akses, prompt, rasio, folder, referensi=None):
-    """Buat satu gambar dari prompt. referensi: path foto contoh (mis. sample slab asli). Mengembalikan nama file JPG."""
+    """Buat satu gambar dari prompt. referensi: path foto contoh (mis. sample slab asli). Mengembalikan (nama JPG, model).
+    Memakai GetRun bila kunci GetRun ada (hanya untuk gambar), selain itu Gemini."""
+    if penyedia_gambar(akses) == "getrun":
+        return _gambar_getrun(akses, prompt, rasio, folder, referensi)
+    return _gambar_gemini(akses, prompt, rasio, folder, referensi)
+
+
+def _gambar_gemini(akses, prompt, rasio, folder, referensi=None):
     import base64
     import io
     from PIL import Image
@@ -301,14 +373,38 @@ def tes_kunci(akses):
     return s, ""
 
 
+def _gemini_sibuk(e):
+    t = str(e)
+    return any(x in t for x in ("503", "UNAVAILABLE", "high demand", "overloaded", "500 ", "429", "RESOURCE_EXHAUSTED"))
+
+
+def _gemini_teks(akses, tugas, max_tokens):
+    """Teks lewat Gemini. Bila model sedang penuh (503) atau kuotanya habis (429): tunggu & coba lagi,
+    lalu pindah ke model Gemini lain dari daftar supaya pekerjaan tetap jalan."""
+    utama = akses.get("gemini_model") or "gemini-flash-latest"
+    lain = [m for m, _ in (akses.get("gemini_daftar") or []) if m != utama and "pro" not in m]
+    terakhir = None
+    for i, model in enumerate([utama] + lain[:3]):
+        for coba in range(2 if i == 0 else 1):
+            try:
+                return _minta_gemini("POST", "/openai/chat/completions", akses, json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": tugas}],
+                    "max_tokens": min(max(max_tokens, 4000), 32000),  # Gemini menghitung "berpikir" dalam batas ini
+                })
+            except GagalAI as e:
+                if not _gemini_sibuk(e):
+                    raise
+                terakhir = e
+                if coba == 0 and i == 0:
+                    time.sleep(5)
+    raise terakhir
+
+
 def _ngobrol(akses, tugas, max_tokens=8000):
     """Satu permintaan teks (GetRun atau Gemini). Mengembalikan (teks, biaya_rupiah)."""
     if pakai_gemini(akses):
-        j = _minta_gemini("POST", "/openai/chat/completions", akses, json={
-            "model": akses.get("gemini_model") or "gemini-flash-latest",
-            "messages": [{"role": "user", "content": tugas}],
-            "max_tokens": min(max(max_tokens, 4000), 32000),  # Gemini menghitung "berpikir" dalam batas ini
-        })
+        j = _gemini_teks(akses, tugas, max_tokens)
     else:
         j = _minta("POST", "/chat/completions", akses, json={
             "model": akses.get("model") or MODEL_AWAL,

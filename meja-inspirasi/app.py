@@ -1261,7 +1261,8 @@ def kalender():
     galeri = d.execute("select id, judul from foto order by id desc limit 200").fetchall()
     judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
     return render_template("kalender.html", minggu=minggu, bulan=bulan, bulan_ada=bulan_ada, foto=foto, galeri=galeri,
-                           ids_render=ids_render, prompt_render=prompt_render, slot_render=lambda k: slot_render(k, judul), bisa_render=bool(akses_ai().get("gemini_key")),
+                           ids_render=ids_render, prompt_render=prompt_render, slot_render=lambda k: slot_render(k, judul), bisa_render=bool(ai.penyedia_gambar(akses_ai())),
+                           penyedia_gambar=ai.penyedia_gambar(akses_ai()),
                            status_kalender=status_kalender, sekarang=sekarang(), hal="kalender",
                            json=json)
 
@@ -1318,7 +1319,7 @@ def aksi_kalender(kid, aksi):
                 nama, model = ai.gambar(akses_ai(), prompt, rasio, toko.folder("foto"), ref)
             except ai.GagalAI as e:
                 gagal.append(f"Gambar {label}: {e}" if label else str(e))
-                if "kuota" in str(e).lower() or "penagihan" in str(e).lower() or "Kunci" in str(e):
+                if any(x in str(e) for x in ("kuota", "penagihan", "Kunci", "Saldo", "saldo")):
                     break  # gambar berikutnya pasti gagal juga
                 continue
             toko.simpan("foto", nama)
