@@ -42,24 +42,71 @@
         {% if k.catatan %}<div class="sm mut">Catatan: {{k.catatan}}</div>{% endif %}
         {% if k.p_hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{k.p_hasil}}</div>{% endif %}
 
-        <details style="margin-top:8px"><summary class="sm" style="cursor:pointer;font-weight:600">Lihat prompt / panduan, caption & komentar</summary>
-          {% if k.prompt %}<div class="sm mut" style="margin-top:6px">{{'Panduan rekam & edit' if reel else 'Prompt AI'}}</div>
-          <div class="cap" id="pr{{k.id}}">{{k.prompt}}</div><button type="button" class="btn salin" data-t="pr{{k.id}}">Salin prompt</button>{% endif %}
+        {% set ai_row = 'ai' in (k.bahan or '')|lower and prompt_render(k)[0] %}
+        {% if ai_row %}
+        {% set sr = slot_render(k) %}
+        {% set bisa = not k.p_status or k.p_status == 'gagal' %}
+        <div class="slots" style="margin-top:10px">
+          {% for s in sr[0] %}
+          <div class="slot">
+            <div class="sm" style="font-weight:600;margin-bottom:4px">{{'Gambar ' ~ s.label if s.label else 'Gambar'}}</div>
+            {% if s.id and foto.get(s.id) %}
+            <a href="/foto/{{foto[s.id]}}" target="_blank"><img src="/foto/{{foto[s.id]}}" alt="Hasil render {{s.label}}" style="aspect-ratio:{{sr[2]|replace(':','/')}}"></a>
+            {% else %}
+            <div class="kosong" style="aspect-ratio:{{sr[2]|replace(':','/')}}">Belum dirender</div>
+            {% endif %}
+            {% if bisa %}
+            <div class="row" style="gap:4px;margin-top:4px">
+              <form method="post" action="/kalender/{{k.id}}/render" class="frmRender"><input type="hidden" name="label" value="{{s.label}}"><input type="hidden" name="referensi" class="ref{{k.id}}" value=""><button class="btn" style="min-height:34px;padding:4px 10px" {{'disabled' if not bisa_render}}>{{'↻ Ulang' if s.id else '🎨 Render'}}</button><div class="wait"><span class="spin"></span></div></form>
+              {% if s.id %}<form method="post" action="/kalender/{{k.id}}/buang_render"><input type="hidden" name="foto" value="{{s.id}}"><button class="btn b" style="min-height:34px;padding:4px 10px" title="Hapus gambar ini" aria-label="Hapus gambar {{s.label}}">✕</button></form>{% endif %}
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if bisa %}
+        <form method="post" action="/kalender/{{k.id}}/render" class="frmRender row" style="margin-top:8px">
+          <button class="btn p" {{'disabled' if not bisa_render}}>🎨 Render {{'semua ' ~ sr[0]|length ~ ' gambar' if sr[0]|length > 1 else 'gambar'}} ({{sr[2]}})</button>
+          {% if galeri %}<select name="referensi" class="pilihRef" data-k="{{k.id}}" aria-label="Foto contoh batu" style="min-height:40px;border-radius:10px;border:1px solid var(--line);padding:4px 8px;max-width:280px">
+            <option value="">Tanpa foto contoh batu</option>
+            {% for g in galeri %}<option value="{{g.id}}">Contoh: {{g.judul or ('Foto ' ~ g.id)}}</option>{% endfor %}
+          </select>{% endif %}
+          <div class="wait"><span class="spin"></span>Gemini sedang menggambar… sekitar 20–60 detik per gambar.</div>
+        </form>
+        {% if not bisa_render %}<div class="hint">Isi kunci Gemini di menu Koneksi untuk memakai Render AI.</div>
+        {% else %}<div class="hint">Pilih <b>foto contoh batu</b> (foto sample/slab asli dari galeri) supaya motif batunya mirip aslinya. Semua hasil juga masuk Galeri foto.</div>{% endif %}
+        {% endif %}
+        {% endif %}
+        <details style="margin-top:8px"><summary class="sm" style="cursor:pointer;font-weight:600">Lihat caption & komentar{{'' if ai_row else ', panduan'}}</summary>
+          {% if k.prompt and ai_row %}<details style="margin-top:6px"><summary class="sm mut" style="cursor:pointer">Teks prompt untuk AI (tidak perlu dibaca; gambarnya ada di atas)</summary>
+          <div class="cap" id="pr{{k.id}}">{{k.prompt}}</div><button type="button" class="btn salin" data-t="pr{{k.id}}">Salin prompt</button></details>
+          {% elif k.prompt %}<div class="sm mut" style="margin-top:6px">{{'Panduan rekam & edit' if reel else 'Petunjuk foto'}}</div>
+          <div class="cap" id="pr{{k.id}}">{{k.prompt}}</div><button type="button" class="btn salin" data-t="pr{{k.id}}">Salin panduan</button>{% endif %}
           <div class="sm mut" style="margin-top:8px">Caption</div>
           <div class="cap" id="cp{{k.id}}">{{k.caption}}</div><button type="button" class="btn salin" data-t="cp{{k.id}}">Salin caption</button>
           {% if k.komentar %}<div class="sm mut" style="margin-top:8px">Komentar pertama</div>
           <div class="cap" id="km{{k.id}}">{{k.komentar}}</div><button type="button" class="btn salin" data-t="km{{k.id}}">Salin komentar</button>{% endif %}
         </details>
 
+        {% set rids = ids_render(k) %}
+
         {% if not k.p_status or k.p_status == 'gagal' %}
           {% if reel %}
-          <p class="sm mut" style="margin-top:8px">Reel: posting otomatis menyusul (tahap 3). Untuk sekarang, unggah video lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
-          <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
+          <div class="row" style="margin-top:8px">
+            <form method="post" action="/kalender/{{k.id}}/reel" class="frmReel"><button class="btn p">🎬 {{'Buka Reel' if k.v_status else 'Buat Reel (naskah AI)'}}</button></form>
+            {% if k.v_status == 'selesai' and k.v_file %}<a class="btn" href="/berkas-video/{{k.v_file}}?unduh=1">Unduh MP4</a>{% endif %}
+            <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
+          </div>
+          <p class="sm mut">{% if k.v_status == 'selesai' %}Video jadi ✓ {% elif k.v_status %}Reel sedang disiapkan ({{k.v_status}}). {% endif %}Posting Reel otomatis menyusul: untuk sekarang unggah MP4 lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
+          <div class="wait"><span class="spin"></span>AI sedang menulis naskah… biasanya kurang dari 1 menit.</div>
           {% else %}
           <details style="margin-top:8px"{% if k.p_status == 'gagal' %} open{% endif %}><summary class="btn p" style="list-style:none;cursor:pointer">⬆ Unggah hasil</summary>
           <form method="post" action="/kalender/{{k.id}}/unggah" enctype="multipart/form-data" class="rek" style="margin-top:8px">
             <span class="sm mut">1 foto, atau 2–10 foto untuk carousel (urutan sesuai nama file).</span>
-            <input type="file" name="foto" accept="image/jpeg,image/png,image/webp" multiple required style="display:block;margin:8px 0">
+            {% if rids %}<div class="sm" style="margin-top:8px">Pakai hasil render:</div>
+            <div class="row">{% for fid in rids %}{% if foto.get(fid) %}<label class="chk" style="margin-right:6px"><input type="checkbox" name="pakai" value="{{fid}}" {{'checked' if loop.last}}><img src="/foto/{{foto[fid]}}" alt="" style="height:60px;border-radius:6px"></label>{% endif %}{% endfor %}</div>
+            <div class="sm mut">dan/atau unggah foto lain:</div>{% endif %}
+            <input type="file" name="foto" accept="image/jpeg,image/png,image/webp" multiple {{'' if rids else 'required'}} style="display:block;margin:8px 0">
             <label class="f sm" for="alt{{k.id}}">Alt text <span class="mut">(opsional · carousel: satu baris per foto)</span></label>
             <textarea id="alt{{k.id}}" name="alt" rows="2" maxlength="2000" style="min-height:0;height:64px"></textarea>
             <div class="row">
@@ -95,6 +142,9 @@ document.querySelectorAll('.salin').forEach(b=>b.addEventListener('click',async(
   try{await navigator.clipboard.writeText(t);b.textContent='Tersalin ✓'}catch{b.textContent='Gagal menyalin, blok teksnya manual'}
   setTimeout(()=>b.textContent=asal,2000);
 }));
+document.querySelectorAll('.pilihRef').forEach(s=>s.addEventListener('change',()=>document.querySelectorAll('.ref'+s.dataset.k).forEach(h=>h.value=s.value)));
+document.querySelectorAll('.frmRender').forEach(f=>f.addEventListener('submit',()=>{f.classList.add('busy');setTimeout(()=>f.querySelector('button').disabled=true)}));
+document.querySelectorAll('.frmReel').forEach(f=>f.addEventListener('submit',()=>{const b=f.querySelector('button');b.disabled=true;f.closest('div').parentElement.classList.add('busy')}));
 document.querySelectorAll('form[action$="/unggah"]').forEach(f=>f.addEventListener('submit',()=>{const b=f.querySelector('.btn.p');b.disabled=true;b.textContent='Mengunggah…'}));
 </script>
 {% endblock %}
