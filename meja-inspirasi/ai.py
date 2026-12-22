@@ -301,7 +301,10 @@ class GagalUnduh(GagalAI):
 
 def _unduh_getrun(akses, url, timeout=(10, 45)):
     """Unduh file hasil GetRun. Alamat getrun.id/v1/media/... wajib memakai kunci API (tanpa kunci: 401)."""
-    kepala = {"Authorization": _kepala(akses)["Authorization"]} if "getrun.id/" in url else {}
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower()
+    milik_getrun = host == urlsplit(API).hostname or host == "getrun.id" or host.endswith((".getrun.id", ".getcore.id"))
+    kepala = {"Authorization": _kepala(akses)["Authorization"]} if milik_getrun else {}  # kunci hanya ke GetRun
     try:
         r = requests.get(url, headers=kepala, timeout=timeout)
     except requests.RequestException as e:
