@@ -295,17 +295,28 @@ def mulai_gambar_getrun(akses, prompt, rasio, ref_url=None):
     return tid
 
 
+class GagalUnduh(GagalAI):
+    """Hasil sudah jadi (dan ditagih) di GetRun tetapi belum bisa diunduh: boleh dicoba lagi tanpa biaya."""
+
+
+def _unduh_getrun(akses, url, timeout=(10, 45)):
+    """Unduh file hasil GetRun. Alamat getrun.id/v1/media/... wajib memakai kunci API (tanpa kunci: 401)."""
+    kepala = {"Authorization": _kepala(akses)["Authorization"]} if "getrun.id/" in url else {}
+    try:
+        r = requests.get(url, headers=kepala, timeout=timeout)
+    except requests.RequestException as e:
+        raise GagalUnduh(f"Hasil sudah jadi di GetRun tetapi belum bisa diunduh ({type(e).__name__}); "
+                         "aplikasi mencoba lagi otomatis tanpa biaya.")
+    if r.status_code >= 400:
+        raise GagalUnduh(f"Hasil sudah jadi di GetRun tetapi belum bisa diunduh (kode {r.status_code}); "
+                         "aplikasi mencoba lagi otomatis tanpa biaya.")
+    return r
+
+
 def _unduh_gambar(akses, url):
     import io
     from PIL import Image
-    try:
-        r = requests.get(url, timeout=120)
-        if r.status_code in (401, 403):  # jaga-jaga bila penyimpanan GetRun meminta kunci
-            r = requests.get(url, headers=_kepala(akses), timeout=120)
-    except requests.RequestException as e:
-        raise GagalAI(f"Gambar sudah jadi di GetRun tetapi gagal diunduh ({type(e).__name__}). Coba Ambil ulang.")
-    if r.status_code >= 400:
-        raise GagalAI(f"Gambar sudah jadi di GetRun tetapi gagal diunduh (kode {r.status_code}).")
+    r = _unduh_getrun(akses, url)
     try:
         return Image.open(io.BytesIO(r.content)).convert("RGB")
     except Exception:
@@ -636,11 +647,7 @@ def suara(akses, teks, folder):
                 url = t["output"]["urls"][0]
             except (KeyError, IndexError, TypeError):
                 raise GagalAI("Suara selesai tetapi filenya tidak ditemukan.")
-            try:
-                isi = requests.get(url, timeout=120)
-                isi.raise_for_status()
-            except requests.RequestException:
-                raise GagalAI("Gagal mengunduh file suara. Cek internet lalu coba lagi.")
+            isi = _unduh_getrun(akses, url, timeout=(10, 120))
             nama = f"ai_{uuid.uuid4().hex[:10]}.mp3"
             with open(os.path.join(folder, nama), "wb") as f:
                 f.write(isi.content)

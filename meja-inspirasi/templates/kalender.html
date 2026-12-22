@@ -51,7 +51,8 @@
           <div class="slot">
             <div class="sm" style="font-weight:600;margin-bottom:4px">{{'Gambar ' ~ s.label if s.label else 'Gambar'}}</div>
             {% if s.proses %}
-            <div class="kosong proses" data-cek="{{k.id}}" style="aspect-ratio:{{sr[2]|replace(':','/')}}"><span><span class="spin"></span><br>Sedang dibuat…</span></div>
+            <div class="kosong proses" data-cek="{{k.id}}" style="aspect-ratio:{{sr[2]|replace(':','/')}}"><span><span class="spin"></span><br>{{'Sudah jadi di GetRun, menunggu diunduh…' if s.unduh else 'Sedang dibuat…'}}</span></div>
+            {% if s.unduh %}<div class="hint sm" title="{{s.unduh}}">GetRun belum mengirim filenya. Aplikasi mencoba lagi otomatis tanpa biaya; tidak perlu Render ulang.</div>{% endif %}
             {% elif s.id and foto.get(s.id) %}
             <a href="/foto/{{foto[s.id]}}" target="_blank"><img src="/foto/{{foto[s.id]}}" alt="Hasil render {{s.label}}" style="aspect-ratio:{{sr[2]|replace(':','/')}}"></a>
             {% else %}

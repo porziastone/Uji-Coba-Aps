@@ -1212,8 +1212,25 @@ def tugas_render(k):
         return {}
 
 
+_kunci_render = threading.Lock()
+_render_jalan = set()  # (brand, id kalender) yang sedang dicek: dua tab tidak mengunduh gambar yang sama dua kali
+
+
 def ambil_render(d, k):
     """Cek gambar GetRun yang sedang dibuat; yang sudah jadi disimpan ke galeri. Mengembalikan (berubah, pesan gagal)."""
+    kunci = (toko.brand(), k["id"])
+    with _kunci_render:
+        if kunci in _render_jalan:
+            return False, []
+        _render_jalan.add(kunci)
+    try:
+        return _ambil_render(d, k)
+    finally:
+        with _kunci_render:
+            _render_jalan.discard(kunci)
+
+
+def _ambil_render(d, k):
     tugas = tugas_render(k)
     if not tugas:
         return False, []
@@ -1221,6 +1238,15 @@ def ambil_render(d, k):
     for label, t in tugas.items():
         try:
             hasil = ai.cek_gambar_getrun(akses_ai(), t["id"], t.get("rasio") or "1:1", toko.folder("foto"))
+        except ai.GagalUnduh as e:
+            # gambar sudah jadi & ditagih: simpan nomor tugasnya, unduh lagi nanti (hasil GetRun berlaku 7 hari)
+            if time.time() - t.get("mulai", 0) < 6 * 86400:
+                if not t.get("unduh"):
+                    log.warning("Render %s tugas %s: %s", label, t["id"], e)
+                sisa[label] = {**t, "unduh": str(e)}
+            else:
+                gagal.append(f"Gambar {label}: {e}" if label else str(e))
+            continue
         except ai.GagalAI as e:
             if "Tidak bisa menghubungi" in str(e) and time.time() - t.get("mulai", 0) < 900:
                 sisa[label] = t  # gangguan sesaat: coba lagi nanti
@@ -1228,7 +1254,7 @@ def ambil_render(d, k):
                 gagal.append(f"Gambar {label}: {e}" if label else str(e))
             continue
         if hasil is None:
-            if time.time() - t.get("mulai", 0) > 900:
+            if time.time() - t.get("mulai", 0) > 900 and not t.get("unduh"):
                 gagal.append(f"Gambar {label}: terlalu lama di GetRun (lebih dari 15 menit). Coba Render lagi.")
             else:
                 sisa[label] = t
@@ -1238,6 +1264,9 @@ def ambil_render(d, k):
         judul = f"{k['nomor'] or ''}{label} {k['topik'] or ''} (AI)".strip()[:80]
         baru.append(d.execute("insert into foto(file,judul,dibuat) values(?,?,?)", (nama, judul, sekarang())).lastrowid)
     if not baru and not gagal:
+        if sisa != tugas:  # mis. tanda "belum bisa diunduh" baru dicatat
+            d.execute("update kalender set render_tugas=? where id=?", (json.dumps(sisa), k["id"]))
+            d.commit()
         return False, []
     if baru:
         d.execute("update kalender set render=?, status=case when status in ('Belum','Siap Render','') or status is null "
@@ -1256,7 +1285,8 @@ def slot_render(k, judul):
         m = re.match(r"^\s*\d*([A-Z])\s", judul[i] or "")
         per_label[m.group(1) if m else ""] = i
     proses = tugas_render(k)
-    slot = [{"label": lb, "prompt": pr, "id": per_label.get(lb), "proses": lb in proses} for lb, pr in daftar]
+    slot = [{"label": lb, "prompt": pr, "id": per_label.get(lb), "proses": lb in proses,
+             "unduh": (proses.get(lb) or {}).get("unduh")} for lb, pr in daftar]
     dipakai = {x["id"] for x in slot}
     return slot, [i for i in ids if i not in dipakai], rasio
 
