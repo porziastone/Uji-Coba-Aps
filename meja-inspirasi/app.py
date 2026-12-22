@@ -749,14 +749,32 @@ def koneksi():
                 except ai.GagalAI:
                     tts = []
                 sr = fm.get("gemini_suara") or lama.get("gemini_suara")
+                tambahan = [(m, t) for m, t in (lama.get("gemini_daftar") or []) if m not in ids]  # model hasil ganti otomatis
+                if pilih in dict(tambahan):
+                    daftar, ids = [(pilih, pilih)] + daftar, [pilih] + ids
                 baru = {**lama, "gemini_key": k, "gemini_model": pilih if pilih in ids else ids[0],
                         "gemini_daftar": daftar, "penyedia": "gemini", "gemini_tts": tts[0] if tts else "",
                         "gemini_suara": sr if sr in dict(ai.SUARA_GEMINI) else ai.SUARA_GEMINI_AWAL}
                 _, masalah = ai.tes_kunci(baru)
+                ganti = ""
+                if masalah and ("404" in masalah or "tidak ditemukan" in masalah):
+                    # model sudah ditutup Google: coba model yang disarankan Google, lalu model lain di daftar
+                    saran = [m.rstrip(".") for m in re.findall(r"models/(gemini[\w.\-]+)", masalah.split("Please", 1)[-1])]
+                    calon = [m for m in saran if m != baru["gemini_model"]] + \
+                            [m for m in ids if m != baru["gemini_model"] and m not in saran]
+                    for m in calon[:8]:
+                        _, gagal = ai.tes_kunci({**baru, "gemini_model": m})
+                        if not gagal:
+                            ganti, baru["gemini_model"], masalah = m, m, ""
+                            if m not in ids:
+                                baru["gemini_daftar"] = [(m, m)] + daftar
+                            break
                 toko.tulis("ai", baru)
                 if masalah:
                     flash(f"Kunci Gemini sah dan tersimpan ✓, tetapi model {baru['gemini_model']} belum mau menjawab: "
                           f"{masalah} Coba pilih model lain lalu Simpan lagi.", "w")
+                elif ganti:
+                    flash(f"Model yang dipilih sudah ditutup Google, jadi diganti otomatis ke {ganti} ✓", "w")
                 else:
                     flash(f"Gemini tersambung dan berfungsi ✓ AI teks memakai {baru['gemini_model']}"
                           + (f", suara narasi memakai {baru['gemini_tts']} (suara {baru['gemini_suara']})." if tts else
