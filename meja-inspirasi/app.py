@@ -1209,7 +1209,8 @@ def kalender():
             flash(x, "w")
         return redirect(url_for("kalender", bulan=rows[0]["jadwal"][:7] if rows else None))
     semua = d.execute("select k.*, p.status as p_status, p.hasil as p_hasil, p.foto_ids as p_foto_ids, "
-                      "p.foto_id as p_foto_id from kalender k left join posting p on p.id=k.posting_id "
+                      "p.foto_id as p_foto_id, v.status as v_status, v.file as v_file from kalender k "
+                      "left join posting p on p.id=k.posting_id left join video v on v.id=k.video_id "
                       "order by k.jadwal").fetchall()
     bulan_ada = sorted({k["jadwal"][:7] for k in semua})
     bulan = request.args.get("bulan") or next((b for b in bulan_ada if b >= sekarang()[:7]),
@@ -1258,6 +1259,26 @@ def aksi_kalender(kid, aksi):
             flash("Jadwalnya sudah lewat, jadi posting dikirim dalam 1 menit ke depan.", "w")
         else:
             flash(f"Terjadwal: {tgl_indo(jadwal)} jam {jadwal[11:]}. Akan terkirim otomatis.", "ok")
+    elif aksi == "reel":
+        v = k["video_id"] and d.execute("select id from video where id=?", (k["video_id"],)).fetchone()
+        if v:
+            return redirect(url_for("video_edit", vid=v["id"]))
+        ide = {"judul": k["topik"], "format": k["format"], "target": k["target"], "bahan": k["bahan"],
+               "caption": k["caption"], "panduan_rekam_dan_edit": k["prompt"], "catatan": k["catatan"]}
+        catatan = ("Ide ini dari kalender konten. Ikuti pesan utama dan teks layar di 'panduan_rekam_dan_edit' sebisa "
+                   "mungkin, tetapi tetap tepat 5 adegan. Bila panduan meminta video pendek (misalnya maksimal 15 detik), "
+                   "buat narasi singkat: total 35-60 kata dan poin seperlunya. Caption sudah ada, jangan diulang utuh.")
+        try:
+            n, b = ai.naskah(akses_ai(), baca_brand(), ide, catatan)
+        except ai.GagalAI as e:
+            flash(str(e), "b")
+            return balik
+        vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,dibuat) values(?,?,?,?,?,?,?)",
+                        (None, json.dumps(n, ensure_ascii=False), "[]", "naskah", 0, b, sekarang())).lastrowid
+        d.execute("update kalender set video_id=? where id=?", (vid, kid))
+        d.commit()
+        flash("Naskah Reel dari kalender siap. Periksa teksnya, pilih foto latar, buat suara, lalu tekan Rakit video.", "ok")
+        return redirect(url_for("video_edit", vid=vid))
     elif aksi == "manual":
         d.execute("update kalender set status='Diposting manual' where id=?", (kid,))
         d.commit()

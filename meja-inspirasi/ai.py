@@ -378,8 +378,8 @@ def revisi(akses, brand, lama, catatan):
 
 
 # ---------------------------------------------------------------- video
-def naskah(akses, brand, ide):
-    """Tulis naskah Reels 5 adegan dari satu usulan konten. Mengembalikan (naskah, biaya)."""
+def naskah(akses, brand, ide, catatan=""):
+    """Tulis naskah Reels 5 adegan dari satu usulan konten (atau baris kalender). Mengembalikan (naskah, biaya)."""
     tugas = (
         f"Bisnis:\n{_brand_teks(brand)}\n\nIde konten yang sudah disetujui pemilik (JSON):\n"
         f"{json.dumps(ide, ensure_ascii=False)}\n\n"
@@ -392,6 +392,7 @@ def naskah(akses, brand, ide):
         "Total narasi 110-170 kata. Tulis angka dengan huruf bila dibacakan (misalnya 'dua puluh feet').\n"
         "- AJAKAN: ajak menghubungi/konsultasi sesuai layanan di data brand, sebut website. Tanpa pancingan like/tag/share.\n"
         "- Jangan menyebut harga pasti."
+        + (f"\n\nCatatan dari pemilik (utamakan bila bertentangan dengan aturan durasi di atas):\n{catatan}" if catatan else "")
     )
     contoh = {"judul_video": "judul untuk catatan", "adegan": [
         {"jenis": j, "judul": "teks besar", "poin": ["poin 1", "poin 2"], "narasi": "kalimat narasi"} for j in ADEGAN[:2]]}

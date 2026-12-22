@@ -53,8 +53,13 @@
 
         {% if not k.p_status or k.p_status == 'gagal' %}
           {% if reel %}
-          <p class="sm mut" style="margin-top:8px">Reel: posting otomatis menyusul (tahap 3). Untuk sekarang, unggah video lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
-          <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
+          <div class="row" style="margin-top:8px">
+            <form method="post" action="/kalender/{{k.id}}/reel" class="frmReel"><button class="btn p">🎬 {{'Buka Reel' if k.v_status else 'Buat Reel (naskah AI)'}}</button></form>
+            {% if k.v_status == 'selesai' and k.v_file %}<a class="btn" href="/berkas-video/{{k.v_file}}?unduh=1">Unduh MP4</a>{% endif %}
+            <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
+          </div>
+          <p class="sm mut">{% if k.v_status == 'selesai' %}Video jadi ✓ {% elif k.v_status %}Reel sedang disiapkan ({{k.v_status}}). {% endif %}Posting Reel otomatis menyusul: untuk sekarang unggah MP4 lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
+          <div class="wait"><span class="spin"></span>AI sedang menulis naskah… biasanya kurang dari 1 menit.</div>
           {% else %}
           <details style="margin-top:8px"{% if k.p_status == 'gagal' %} open{% endif %}><summary class="btn p" style="list-style:none;cursor:pointer">⬆ Unggah hasil</summary>
           <form method="post" action="/kalender/{{k.id}}/unggah" enctype="multipart/form-data" class="rek" style="margin-top:8px">
@@ -95,6 +100,7 @@ document.querySelectorAll('.salin').forEach(b=>b.addEventListener('click',async(
   try{await navigator.clipboard.writeText(t);b.textContent='Tersalin ✓'}catch{b.textContent='Gagal menyalin, blok teksnya manual'}
   setTimeout(()=>b.textContent=asal,2000);
 }));
+document.querySelectorAll('.frmReel').forEach(f=>f.addEventListener('submit',()=>{const b=f.querySelector('button');b.disabled=true;f.closest('div').parentElement.classList.add('busy')}));
 document.querySelectorAll('form[action$="/unggah"]').forEach(f=>f.addEventListener('submit',()=>{const b=f.querySelector('.btn.p');b.disabled=true;b.textContent='Mengunggah…'}));
 </script>
 {% endblock %}
