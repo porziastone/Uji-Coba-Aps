@@ -1,0 +1,100 @@
+{% extends "base.html" %}{% block judul %}Kalender konten{% endblock %}
+{% block isi %}
+<div class="card">
+  <div class="eyebrow">Kalender konten</div>
+  <h1>Rencana posting bulanan</h1>
+  <p class="mut">Impor jadwal konten dari file CSV (Google Sheets: <b>File → Download → CSV</b>). Setelah foto hasil render siap, klik <b>Unggah hasil</b> di barisnya: posting langsung terjadwal di tanggal & jamnya, lengkap dengan caption dan komentar pertama.</p>
+  <form method="post" enctype="multipart/form-data" class="row" style="margin-top:10px">
+    <label class="btn" for="csv">Pilih file CSV…</label>
+    <input type="file" id="csv" name="csv" accept=".csv,text/csv" hidden onchange="document.getElementById('namaCsv').textContent=this.files[0]?this.files[0].name:'';document.getElementById('btnImpor').disabled=!this.files[0]">
+    <span class="sm mut" id="namaCsv"></span>
+    <button class="btn p" id="btnImpor" disabled>Impor</button>
+  </form>
+  <p class="hint">Impor ulang file yang sama aman: baris yang sama diperbarui, bukan dobel. Baris yang sudah terjadwal tidak diubah.</p>
+  {% if bulan_ada %}
+  <div class="row" style="margin-top:12px">
+    {% for b in bulan_ada %}<a class="btn {{'p' if b==bulan}}" href="?bulan={{b}}">{{b|bulan}}</a>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% if not minggu %}
+<div class="card"><p class="mut">Belum ada kalender. Impor file CSV jadwal konten Anda di atas.</p></div>
+{% endif %}
+
+{% for ke in minggu|sort %}
+<div class="card">
+  <h2>Minggu {{ke}}</h2>
+  <div class="list">
+  {% for k in minggu[ke] %}
+    {% set st = status_kalender(k) %}
+    {% set reel = 'reel' in (k.format or '')|lower or 'video' in (k.format or '')|lower %}
+    <div id="k{{k.id}}" style="align-items:flex-start">
+      <div style="flex:1;min-width:260px">
+        <div class="row">
+          <b>{{k.jadwal|tgl}} · {{k.jadwal[11:]}}</b>
+          <span class="tag {{'ok' if st in ('Terkirim','Diposting manual','Selesai') else 'w' if st in ('Terjadwal','Sedang dikirim','Siap Render','Sebagian terkirim') else 'b' if st=='Gagal' else ''}}">{{st}}</span>
+          {% if k.format %}<span class="tag">{{k.format}}</span>{% endif %}
+        </div>
+        <div style="margin-top:4px;font-weight:600">{{k.topik}}</div>
+        <div class="sm mut">{% if k.target %}Target: {{k.target}}{% endif %}{% if k.bahan %} · Bahan: {{k.bahan}}{% endif %}{% if k.nama_file %} · File: {{k.nama_file}}{% endif %}</div>
+        {% if 'ai' in (k.bahan or '')|lower %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
+        {% if k.catatan %}<div class="sm mut">Catatan: {{k.catatan}}</div>{% endif %}
+        {% if k.p_hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{k.p_hasil}}</div>{% endif %}
+
+        <details style="margin-top:8px"><summary class="sm" style="cursor:pointer;font-weight:600">Lihat prompt / panduan, caption & komentar</summary>
+          {% if k.prompt %}<div class="sm mut" style="margin-top:6px">{{'Panduan rekam & edit' if reel else 'Prompt AI'}}</div>
+          <div class="cap" id="pr{{k.id}}">{{k.prompt}}</div><button type="button" class="btn salin" data-t="pr{{k.id}}">Salin prompt</button>{% endif %}
+          <div class="sm mut" style="margin-top:8px">Caption</div>
+          <div class="cap" id="cp{{k.id}}">{{k.caption}}</div><button type="button" class="btn salin" data-t="cp{{k.id}}">Salin caption</button>
+          {% if k.komentar %}<div class="sm mut" style="margin-top:8px">Komentar pertama</div>
+          <div class="cap" id="km{{k.id}}">{{k.komentar}}</div><button type="button" class="btn salin" data-t="km{{k.id}}">Salin komentar</button>{% endif %}
+        </details>
+
+        {% if not k.p_status or k.p_status == 'gagal' %}
+          {% if reel %}
+          <p class="sm mut" style="margin-top:8px">Reel: posting otomatis menyusul (tahap 3). Untuk sekarang, unggah video lewat aplikasi Instagram/Facebook memakai caption di atas, lalu tandai di sini.</p>
+          <form method="post" action="/kalender/{{k.id}}/manual"><button class="btn">✓ Sudah diposting manual</button></form>
+          {% else %}
+          <details style="margin-top:8px"{% if k.p_status == 'gagal' %} open{% endif %}><summary class="btn p" style="list-style:none;cursor:pointer">⬆ Unggah hasil</summary>
+          <form method="post" action="/kalender/{{k.id}}/unggah" enctype="multipart/form-data" class="rek" style="margin-top:8px">
+            <span class="sm mut">1 foto, atau 2–10 foto untuk carousel (urutan sesuai nama file).</span>
+            <input type="file" name="foto" accept="image/jpeg,image/png,image/webp" multiple required style="display:block;margin:8px 0">
+            <label class="f sm" for="alt{{k.id}}">Alt text <span class="mut">(opsional · carousel: satu baris per foto)</span></label>
+            <textarea id="alt{{k.id}}" name="alt" rows="2" maxlength="2000" style="min-height:0;height:64px"></textarea>
+            <div class="row">
+              <label class="chk"><input type="checkbox" name="fb" checked> Facebook</label>
+              <label class="chk"><input type="checkbox" name="ig" checked> Instagram</label>
+              <button class="btn p">{{'Jadwalkan' if k.jadwal > sekarang else 'Kirim sekarang'}}</button>
+            </div>
+          </form>
+          </details>
+          {% endif %}
+        {% endif %}
+      </div>
+      <div class="row" style="flex-direction:column;align-items:flex-end;gap:6px">
+        {% set fid = (json.loads(k.p_foto_ids)[0] if k.p_foto_ids else k.p_foto_id) if k.p_status else none %}
+        {% if fid and foto.get(fid) %}<img class="thumb" src="/foto/{{foto[fid]}}" alt="">{% endif %}
+        {% if not k.p_status %}
+        <form method="post" action="/kalender/{{k.id}}/status" class="row">
+          <select name="status" onchange="this.form.submit()" aria-label="Ubah status" style="min-height:36px;border-radius:10px;border:1px solid var(--line);padding:4px 8px">
+            {% for s in ['Belum','Siap Render','Selesai','Diposting manual'] %}<option {{'selected' if (k.status or 'Belum')==s}}>{{s}}</option>{% endfor %}
+          </select>
+        </form>
+        <form method="post" action="/kalender/{{k.id}}/hapus" onsubmit="return confirm('Hapus baris ini dari kalender?')"><button class="btn b">Hapus</button></form>
+        {% endif %}
+      </div>
+    </div>
+  {% endfor %}
+  </div>
+</div>
+{% endfor %}
+<script>
+document.querySelectorAll('.salin').forEach(b=>b.addEventListener('click',async()=>{
+  const t=document.getElementById(b.dataset.t).innerText, asal=b.textContent;
+  try{await navigator.clipboard.writeText(t);b.textContent='Tersalin ✓'}catch{b.textContent='Gagal menyalin, blok teksnya manual'}
+  setTimeout(()=>b.textContent=asal,2000);
+}));
+document.querySelectorAll('form[action$="/unggah"]').forEach(f=>f.addEventListener('submit',()=>{const b=f.querySelector('.btn.p');b.disabled=true;b.textContent='Mengunggah…'}));
+</script>
+{% endblock %}
