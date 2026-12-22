@@ -8,7 +8,7 @@
   <div class="row"><a class="btn p" href="/koneksi">Sambungkan sekarang</a><a class="btn" href="/galeri">Upload foto proyek dulu</a></div>
   {% else %}
   <h1>{% if hit.terjadwal %}{{hit.terjadwal}} posting menunggu jadwal terbit{% else %}Siap posting hari ini?{% endif %}</h1>
-  <p class="mut">Tersambung ke {{cfg.page_name}}{% if cfg.ig_id %} dan @{{cfg.ig_user}}{% endif %}. Posting terjadwal dikirim otomatis selama laptop dan aplikasi menyala.</p>
+  <p class="mut">Tersambung ke {{cfg.page_name}}{% if cfg.ig_id %} dan @{{cfg.ig_user}}{% endif %}. {% if online %}Posting terjadwal dikirim otomatis oleh server, walaupun laptop Anda mati.{% else %}Posting terjadwal dikirim otomatis selama laptop dan aplikasi menyala.{% endif %}</p>
   <div class="row"><a class="btn p" href="/posting/baru">+ Buat posting</a><a class="btn" href="/jadwal">Lihat jadwal</a></div>
   {% endif %}
 </div>
@@ -22,7 +22,7 @@
   <h2>Posting terakhir</h2>
   <div class="list">
   {% for p in akhir %}
-    <div>{% if p.file %}<img class="thumb" src="/foto/{{p.file}}" alt="">{% endif %}
+    <div>{% if p.file %}<span class="thumb-wrap"><img class="thumb" src="/foto/{{p.file}}" alt="">{% if p|jml_foto > 1 %}<span class="jml">{{p|jml_foto}} foto</span>{% endif %}</span>{% endif %}
       <div style="flex:1;min-width:200px"><b>{{p.cap_fb[:80]}}{% if p.cap_fb|length>80 %}…{% endif %}</b>
       <div class="sm mut">{{p.jadwal.replace('T',' ')}}</div></div>
       {% include "_status.html" %}</div>

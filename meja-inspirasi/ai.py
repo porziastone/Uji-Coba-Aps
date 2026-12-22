@@ -66,9 +66,18 @@ def _minta(metode, jalur, akses, **kw):
             raise GagalAI("Jawaban GetRun tidak terbaca. Coba lagi.")
     try:
         e = r.json().get("error", {})
-    except ValueError:
+    except (ValueError, AttributeError):
         e = {}
+    if not isinstance(e, dict):
+        e = {"message": str(e)}
     kode = e.get("code") or e.get("type") or ""
+    # rincian teknis supaya penyebab error bisa dilacak (tanpa kunci API)
+    isi = e.get("message") or " ".join(r.text.split())[:160]
+    rincian = f"[{metode} {jalur} → {r.status_code} {kode}".strip() + "]"
+    if isi:
+        rincian += f" {isi}"
+    if e.get("request_id"):
+        rincian += f" (ref {e['request_id']})"
     pesan = {
         401: "Kunci API GetRun salah atau sudah dihapus. Periksa di menu Koneksi.",
         402: "Saldo GetRun tidak cukup. Isi saldo di getrun.id (bisa QRIS).",
@@ -77,10 +86,10 @@ def _minta(metode, jalur, akses, **kw):
         429: "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
     }.get(r.status_code)
     if not pesan:
-        pesan = f"GetRun menolak permintaan ({r.status_code} {kode}): {e.get('message', '')}".strip()
+        pesan = "GetRun menolak permintaan."
         if r.status_code >= 500:
             pesan = "Layanan GetRun/AI sedang bermasalah. Coba lagi beberapa menit lagi."
-    raise GagalAI(pesan)
+    raise GagalAI(f"{pesan} Rincian: {rincian}")
 
 
 def saldo(akses):
@@ -155,6 +164,7 @@ _CONTOH_USULAN = {
     "saran_foto": "foto/video apa yang perlu disiapkan pemilik",
     "cap_fb": "caption Facebook lengkap",
     "cap_ig": "caption Instagram lengkap dengan 3-5 hashtag",
+    "cap_threads": "versi Threads: maksimal 450 karakter, gaya ngobrol, 1 topic tag",
     "alt_text": "deskripsi gambar 1 kalimat",
     "jam": "19.00",
     "alasan": "kenapa ide ini cocok sekarang",
@@ -168,6 +178,7 @@ _ATURAN = (
     "- Jangan memakai pancingan interaksi (like jika, tag teman, share agar). Ajak berdiskusi dengan pertanyaan tulus.\n"
     "- Jangan menyebut harga pasti. Portofolio wajib foto proyek asli; gambar AI hanya untuk konsep dan harus disebut konsep.\n"
     "- saran_foto: jelaskan foto/video apa yang perlu disiapkan pemilik (boleh foto proyek lama).\n"
+    "- cap_threads: versi untuk Threads, BUKAN salinan caption IG. Maksimal 450 karakter, gaya ngobrol santai seperti orang berbagi pendapat atau pengalaman, boleh dibuka dengan pertanyaan/opini yang memancing diskusi tulus. Tanpa deretan hashtag: cukup 1 topic tag di akhir (contoh: #DesainInterior). Boleh tanpa ajakan jualan.\n"
     "- alt_text: deskripsi gambar 1 kalimat berbahasa Indonesia yang memuat kata kunci.\n"
     "- jam: saran jam posting WIB, misalnya 19.00.\n"
     "- alasan: 1-2 kalimat kenapa ide ini cocok sekarang (kaitkan dengan tren)."
@@ -189,6 +200,8 @@ def _rapikan_usulan(x):
     x["jam"] = x["jam"] or "19.00"
     if not x["cap_ig"]:
         x["cap_ig"] = x["cap_fb"]
+    if len(x["cap_threads"]) > 500:  # batas Threads 500 karakter
+        x["cap_threads"] = x["cap_threads"][:497].rsplit(" ", 1)[0] + "…"
     return x
 
 
@@ -197,7 +210,7 @@ def usulan(akses, brand, tanggal, teks_riset, catatan_lalu, judul_lalu, arahan="
     tugas = (
         f"Hari ini {tanggal}. Anda ahli strategi konten untuk bisnis ini:\n{_brand_teks(brand)}\n\n"
         f"Catatan tren:\n{teks_riset}\n\n"
-        f"Tujuan utama: membuat Facebook dan Instagram {brand.get('nama') or 'bisnis ini'} hidup dan aktif dengan ide "
+        f"Tujuan utama: membuat Facebook, Instagram, dan Threads {brand.get('nama') or 'bisnis ini'} hidup dan aktif dengan ide "
         "KREATIF yang menghubungkan produk di atas dengan tren (contoh: produk dipakai untuk kafe, kantor, atau rumah "
         "yang sedang tren). "
         "Bukan konten hari besar.\n\n"
