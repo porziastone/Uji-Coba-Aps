@@ -36,25 +36,24 @@
 
 <div class="card" id="ai">
   <div class="eyebrow">Kunci AI</div>
-  {% set gem = akses.penyedia == 'gemini' %}
+  {% set gem = akses.gemini_key or akses.penyedia == 'gemini' %}{# sama dengan ai.pakai_gemini #}
   {% if ada_ai %}
   <h2>AI teks memakai {{'Gemini' if gem else 'GetRun'}} ✓</h2>
-  <p class="mut">Dipakai untuk analisa tren, usulan konten, naskah video{{', dan suara narasi' if gem and akses.gemini_tts else ''}}. Klik “Tes AI” untuk memastikan berfungsi.</p>
+  <p class="mut">{{'Gemini' if gem else 'GetRun'}} dipakai untuk analisa tren, usulan konten, naskah video{{', dan suara narasi' if gem and akses.gemini_tts else ''}}.
+  {% if gem and akses.api_key %}GetRun hanya dipakai untuk gambar (Render AI).{% elif not gem %}Isi kunci Gemini di bawah agar teks memakai Gemini; GetRun lalu hanya untuk gambar.{% endif %}
+  Klik “Tes AI” untuk memastikan berfungsi.</p>
   <div class="row">
     <form method="post"><input type="hidden" name="aksi" value="tes_ai"><button class="btn p">Tes AI</button></form>
-    {% if akses.api_key and akses.gemini_key %}
-    <form method="post"><input type="hidden" name="aksi" value="penyedia"><input type="hidden" name="penyedia" value="{{'getrun' if gem else 'gemini'}}"><button class="btn">Ganti ke {{'GetRun' if gem else 'Gemini'}}</button></form>
-    {% endif %}
   </div>
   {% else %}
   <h2>Isi kunci AI</h2>
-  <p class="mut">Pilih salah satu: <b>Gemini</b> (Google AI Studio, ada kuota gratis) atau <b>GetRun</b> (isi saldo pakai QRIS).</p>
+  <p class="mut"><b>Gemini</b> (Google AI Studio, ada kuota gratis) untuk teks dan suara narasi. <b>GetRun</b> (isi saldo pakai QRIS) untuk gambar Render AI.</p>
   {% endif %}
   <p class="hint">{% if online %}Kunci disimpan di server Meja Inspirasi milik Anda, hanya untuk akun {{akun}}.{% else %}Kunci disimpan hanya di laptop ini (file data\ai.json).{% endif %} Jangan kirim kunci ke siapa pun, termasuk ke chat.</p>
 </div>
 
 <div class="card">
-  <h2>Gemini (Google AI Studio){% if akses.gemini_key %} <span class="tag {{'ok' if gem else ''}}">{{'dipakai' if gem else 'tersimpan'}}</span>{% endif %}</h2>
+  <h2>Gemini (Google AI Studio){% if akses.gemini_key %} <span class="tag ok">dipakai untuk teks & suara</span>{% endif %}</h2>
   <p class="mut sm">Buka aistudio.google.com → <b>Kunci API</b> → salin kunci (ikon salin), lalu tempel di sini. Tingkat gratis punya batas permintaan per menit/per hari.</p>
   <form method="post" autocomplete="off">
     <input type="hidden" name="aksi" value="kunci_gemini">
@@ -80,20 +79,22 @@
 </div>
 
 <div class="card">
-  <h2>GetRun{% if akses.api_key %} <span class="tag ok">{{'dipakai untuk teks & gambar' if not gem else 'dipakai untuk gambar (Render AI)'}}</span>{% endif %}</h2>
-  <p class="mut sm">Masuk ke getrun.id, isi saldo (bisa QRIS), buat API key, lalu tempel di sini. Bila Gemini yang dipakai, suara narasi video juga lewat Gemini; bagian suara di bawah ini hanya untuk GetRun.</p>
+  <h2>GetRun{% if akses.api_key %} <span class="tag ok">{{'dipakai untuk gambar (Render AI)' if gem else 'dipakai untuk teks & gambar'}}</span>{% endif %}</h2>
+  <p class="mut sm">Untuk membuat gambar di Kalender → Render AI (Seedream, ± Rp226/gambar). Masuk ke getrun.id, isi saldo (bisa QRIS), buat API key, lalu tempel di sini.</p>
   <form method="post" autocomplete="off">
     <input type="hidden" name="aksi" value="kunci_ai">
     <label class="f" for="api_key">{{'Ganti kunci API (kosongkan bila tetap)' if akses.api_key else 'Kunci API GetRun'}}</label>
     <input type="password" id="api_key" name="api_key" placeholder="Diawali run_live_…" autocomplete="new-password">
-    <label class="f" for="model">Model AI untuk teks (bila GetRun yang dipakai)</label>
+    {% if not akses.gemini_key %}{# teks & suara lewat GetRun hanya bila belum ada kunci Gemini #}
+    <label class="f" for="model">Model AI untuk teks (selama kunci Gemini belum diisi)</label>
     <select id="model" name="model" style="max-width:420px">
       {% for k,t in model_pilihan %}<option value="{{k}}" {{'selected' if k==(akses.model or model_awal)}}>{{t}}</option>{% endfor %}
     </select>
     <label class="f" for="suara">Nama suara AI untuk video (GetRun)</label>
     <input type="text" id="suara" name="suara" value="{{akses.suara or suara_awal}}" style="max-width:420px">
     <div class="hint">Suara dari Gemini TTS di GetRun. Bila hasilnya kurang cocok, ganti dengan nama suara lain dari halaman model di getrun.id.</div>
-    <button class="btn p" style="margin-top:10px">Simpan & tes</button>
+    {% endif %}
+    <button class="btn p" style="margin-top:10px">{{'Simpan & cek saldo' if akses.gemini_key else 'Simpan & tes'}}</button>
   </form>
   {% if akses.api_key %}<form method="post" onsubmit="return confirm('Hapus kunci GetRun?')" style="margin-top:8px"><input type="hidden" name="aksi" value="hapus_ai"><button class="btn b">Hapus kunci GetRun</button></form>{% endif %}
 </div>

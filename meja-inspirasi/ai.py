@@ -98,7 +98,10 @@ _BUKAN_TEKS = ("tts", "image", "embedding", "audio", "live", "robotics", "comput
 
 
 def pakai_gemini(akses):
-    return (akses or {}).get("penyedia") == "gemini"
+    """AI teks (dan suara narasi) memakai Gemini selama kunci Gemini ada. GetRun untuk teks hanya
+    cadangan bila kunci Gemini belum diisi; selebihnya GetRun dipakai untuk gambar (Render AI)."""
+    akses = akses or {}
+    return bool(akses.get("gemini_key")) or akses.get("penyedia") == "gemini"
 
 
 def _minta_gemini(metode, jalur, akses, kunci=None, **kw):

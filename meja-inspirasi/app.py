@@ -725,13 +725,20 @@ def koneksi():
                 k = fm.get("api_key", "").strip() or lama.get("api_key", "")
                 if not k.startswith("run_"):
                     raise ai.GagalAI("Kunci API GetRun biasanya diawali run_live_… Periksa lagi salinannya.")
-                model = fm.get("model") if fm.get("model") in dict(ai.MODEL_PILIHAN) else ai.MODEL_AWAL
-                baru = {**lama, "api_key": k, "model": model, "suara": fm.get("suara", "").strip() or ai.SUARA_AWAL,
-                        "penyedia": lama.get("penyedia") or "getrun"}
-                s, masalah = ai.tes_kunci({**baru, "penyedia": "getrun"})
+                model = next((m for m in (fm.get("model"), lama.get("model")) if m in dict(ai.MODEL_PILIHAN)), ai.MODEL_AWAL)
+                baru = {**lama, "api_key": k, "model": model,
+                        "suara": fm.get("suara", "").strip() or lama.get("suara") or ai.SUARA_AWAL,
+                        "penyedia": "gemini" if lama.get("gemini_key") else "getrun"}
+                if ai.pakai_gemini(baru):  # teks lewat Gemini: GetRun cukup dicek kuncinya (saldo), tanpa tes teks
+                    s, masalah = ai.saldo({**baru, "penyedia": "getrun"}), ""
+                else:
+                    s, masalah = ai.tes_kunci({**baru, "penyedia": "getrun"})
                 toko.tulis("ai", baru)
                 rp = f"Rp {s:,.0f}".replace(",", ".")
-                if masalah:
+                if ai.pakai_gemini(baru):
+                    flash(f"Kunci GetRun sah dan tersimpan ✓ (saldo {rp}). Dipakai untuk gambar (Render AI); "
+                          "AI teks tetap memakai Gemini.", "ok")
+                elif masalah:
                     flash(f"Kunci GetRun sah dan tersimpan ✓ (saldo {rp}), tetapi model yang dipilih belum mau menjawab: "
                           f"{masalah} Coba pilih model lain lalu Simpan lagi, atau pakai Gemini.", "w")
                 else:
@@ -804,7 +811,13 @@ def koneksi():
                 if masalah:
                     raise ai.GagalAI(masalah)
                 if ai.pakai_gemini(ak):
-                    flash(f"AI berfungsi ✓ Penyedia: Gemini ({ak.get('gemini_model')}).", "ok")
+                    gbr = ""
+                    if ak.get("api_key"):
+                        try:
+                            gbr = " Render AI gambar: GetRun, saldo Rp {:,.0f}.".format(ai.saldo(ak)).replace(",", ".")
+                        except ai.GagalAI as e:
+                            gbr = f" Render AI gambar (GetRun) bermasalah: {e}"
+                    flash(f"AI teks berfungsi ✓ Gemini ({ak.get('gemini_model')}).{gbr}", "ok" if "bermasalah" not in gbr else "w")
                 else:
                     flash(f"AI berfungsi ✓ Penyedia: GetRun. Saldo: Rp {s:,.0f}".replace(",", "."), "ok")
             elif aksi == "tes":

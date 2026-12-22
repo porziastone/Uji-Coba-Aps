@@ -73,7 +73,7 @@
           </select>{% endif %}
           <div class="wait"><span class="spin"></span>Gemini sedang menggambar… sekitar 20–60 detik per gambar.</div>
         </form>
-        {% if not bisa_render %}<div class="hint">Isi kunci GetRun (atau Gemini) di menu Koneksi untuk memakai Render AI.</div>
+        {% if not bisa_render %}<div class="hint">Isi kunci GetRun di menu Koneksi untuk memakai Render AI.</div>
         {% else %}<div class="hint">Pilih <b>foto contoh batu</b> (foto sample/slab asli dari galeri) supaya motif batunya mirip aslinya. Semua hasil juga masuk Galeri foto. Dibuat lewat <b>{{'GetRun (± Rp226/gambar, Rp317 dengan foto contoh)' if penyedia_gambar == 'getrun' else 'Gemini'}}</b>.</div>{% endif %}
         {% endif %}
         {% endif %}
