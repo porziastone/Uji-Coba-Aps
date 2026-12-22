@@ -1248,13 +1248,17 @@ def _ambil_render(d, k):
                 gagal.append(f"Gambar {label}: {e}" if label else str(e))
             continue
         except ai.GagalAI as e:
-            if "Tidak bisa menghubungi" in str(e) and time.time() - t.get("mulai", 0) < 900:
-                sisa[label] = t  # gangguan sesaat: coba lagi nanti
+            # GetRun tidak bisa dihubungi: status tugas belum diketahui (bisa jadi sudah jadi & ditagih),
+            # jadi jangan dibuang; coba lagi nanti selama hasil GetRun masih berlaku
+            if "Tidak bisa menghubungi" in str(e) and time.time() - t.get("mulai", 0) < 6 * 86400:
+                sisa[label] = t
             else:
+                log.warning("Render %s tugas %s dibuang: %s", label, t["id"], e)
                 gagal.append(f"Gambar {label}: {e}" if label else str(e))
             continue
         if hasil is None:
             if time.time() - t.get("mulai", 0) > 900 and not t.get("unduh"):
+                log.warning("Render %s tugas %s dibuang: lebih dari 15 menit belum selesai", label, t["id"])
                 gagal.append(f"Gambar {label}: terlalu lama di GetRun (lebih dari 15 menit). Coba Render lagi.")
             else:
                 sisa[label] = t
@@ -1263,17 +1267,24 @@ def _ambil_render(d, k):
         toko.simpan("foto", nama)
         judul = f"{k['nomor'] or ''}{label} {k['topik'] or ''} (AI)".strip()[:80]
         baru.append(d.execute("insert into foto(file,judul,dibuat) values(?,?,?)", (nama, judul, sekarang())).lastrowid)
-    if not baru and not gagal:
-        if sisa != tugas:  # mis. tanda "belum bisa diunduh" baru dicatat
-            d.execute("update kalender set render_tugas=? where id=?", (json.dumps(sisa), k["id"]))
-            d.commit()
+    if not baru and not gagal and sisa == tugas:
         return False, []
+    # Pengecekan bisa makan waktu (GetRun lambat). Baca ulang baris ini supaya tugas yang baru dipesan
+    # (tombol Render) atau foto yang ditambahkan selama itu tidak tertimpa data lama.
+    kini = d.execute("select render, render_tugas from kalender where id=?", (k["id"],)).fetchone()
+    antre = tugas_render(kini)
+    for label, t in tugas.items():
+        if (antre.get(label) or {}).get("id") == t["id"]:  # label ini belum diganti tugas baru
+            if label in sisa:
+                antre[label] = sisa[label]
+            else:
+                antre.pop(label)
     if baru:
         d.execute("update kalender set render=?, status=case when status in ('Belum','Siap Render','') or status is null "
-                  "then 'Selesai' else status end where id=?", (json.dumps(ids_render(k) + baru), k["id"]))
-    d.execute("update kalender set render_tugas=? where id=?", (json.dumps(sisa) if sisa else None, k["id"]))
+                  "then 'Selesai' else status end where id=?", (json.dumps(ids_render(kini) + baru), k["id"]))
+    d.execute("update kalender set render_tugas=? where id=?", (json.dumps(antre) if antre else None, k["id"]))
     d.commit()
-    return True, gagal
+    return bool(baru or gagal), gagal
 
 
 def slot_render(k, judul):

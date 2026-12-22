@@ -431,9 +431,11 @@ def _gemini_teks(akses, tugas, max_tokens):
     """Teks lewat Gemini. Bila model sedang penuh (503) atau kuotanya habis (429): tunggu & coba lagi,
     lalu pindah ke model Gemini lain dari daftar supaya pekerjaan tetap jalan."""
     utama = akses.get("gemini_model") or "gemini-flash-latest"
-    lain = [m for m, _ in (akses.get("gemini_daftar") or []) if m != utama and "pro" not in m]
+    khusus = ("pro", "transcribe", "tts", "image", "banana", "omni", "embedding", "customtools", "live", "audio")
+    lain = [m for m, _ in (akses.get("gemini_daftar") or []) if m != utama and not any(x in m for x in khusus)]
+    lain.sort(key=lambda m: "flash" not in m)  # model "flash" (cepat, kuota gratis besar) dicoba lebih dulu
     terakhir = None
-    for i, model in enumerate([utama] + lain[:3]):
+    for i, model in enumerate([utama] + lain[:6]):
         for coba in range(2 if i == 0 else 1):
             try:
                 return _minta_gemini("POST", "/openai/chat/completions", akses, json={
@@ -442,12 +444,22 @@ def _gemini_teks(akses, tugas, max_tokens):
                     "max_tokens": min(max(max_tokens, 4000), 32000),  # Gemini menghitung "berpikir" dalam batas ini
                 })
             except GagalAI as e:
-                if not _gemini_sibuk(e):
+                if i == 0 and not _gemini_sibuk(e):
+                    raise  # model pilihan sendiri bermasalah (mis. kunci salah): laporkan apa adanya
+                if i > 0 and not (_gemini_sibuk(e) or _gemini_lewati(e)):
                     raise
-                terakhir = e
+                if terakhir is None or _gemini_sibuk(e):
+                    terakhir = e  # bila semua gagal, tampilkan pesan "sibuk" (paling berguna bagi pengguna)
                 if coba == 0 and i == 0:
                     time.sleep(5)
     raise terakhir
+
+
+def _gemini_lewati(e):
+    """Model cadangan yang tidak bisa dipakai (sudah ditutup, perlu penagihan): lanjut ke model berikutnya."""
+    t = str(e)
+    return any(x in t for x in ("404", "NOT_FOUND", "tidak ditemukan", "no longer available", "penagihan",
+                                "billing", "kuota gratis", "403", "PERMISSION_DENIED", "400"))
 
 
 def _ngobrol(akses, tugas, max_tokens=8000):
