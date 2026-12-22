@@ -16,7 +16,7 @@
         <h2>Video jadi ✓</h2>
         <p class="mut">Putar dulu untuk mengecek. Kalau ada yang ingin diubah, edit teks di bawah lalu rakit ulang.</p>
         <a class="btn p" href="/berkas-video/{{v.file}}?unduh=1">Unduh MP4</a>
-        <p class="hint">Unggah lewat Meta Business Suite sebagai Reels (Facebook + Instagram). Caption ambil dari usulan kontennya.</p>
+        <p class="hint">Reel dari Kalender konten bisa dijadwalkan otomatis ke Facebook & Instagram lewat tombol <b>📅 Jadwalkan Reel</b> di barisnya. Bisa juga unduh MP4 lalu unggah manual lewat aplikasi Instagram/Facebook.</p>
       </div>
     </div>
   {% endif %}
@@ -47,7 +47,7 @@
   {% else %}<p class="mut">Galeri masih kosong. <a href="/galeri">Upload foto proyek dulu</a>.</p>{% endif %}
 
   <h2 style="margin-top:26px">3. Suara narasi <span class="mut sm">(opsional)</span></h2>
-  <p class="sm mut">Tiga cara: <b>rekam langsung di sini</b> (gratis), <b>upload rekaman</b> dari HP, atau <b>suara AI</b> (± Rp300 per video). Durasi video otomatis menyesuaikan suara. Tanpa suara, video tetap jadi dengan subtitle dan musik.</p>
+  <p class="sm mut">Tiga cara: <b>rekam langsung di sini</b> (gratis), <b>upload rekaman</b> dari HP, atau <b>suara AI</b> (gratis lewat Gemini). Durasi video otomatis menyesuaikan suara. Tanpa suara, video tetap jadi dengan subtitle dan musik.</p>
   <div class="rek" id="rek">
     <b>🎙️ Rekam suara langsung</b> <span class="sm mut">— pakai mikrofon laptop atau HP. Baca naskah di bawah dengan santai; jeda antar adegan boleh.</span>
     <div class="naskah" id="naskah">{% for s in n.adegan %}<p style="margin:0 0 10px"><span class="tag">{{loop.index}}</span> {{s.narasi}}</p>{% endfor %}</div>
