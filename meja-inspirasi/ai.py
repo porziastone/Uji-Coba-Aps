@@ -92,6 +92,81 @@ def _minta(metode, jalur, akses, **kw):
     raise GagalAI(f"{pesan} Rincian: {rincian}")
 
 
+# ---------------------------------------------------------------- Gemini (Google AI Studio)
+GEMINI = "https://generativelanguage.googleapis.com/v1beta"
+_BUKAN_TEKS = ("tts", "image", "embedding", "audio", "live", "robotics", "computer", "veo", "imagen", "aqa", "learnlm")
+
+
+def pakai_gemini(akses):
+    return (akses or {}).get("penyedia") == "gemini"
+
+
+def _minta_gemini(metode, jalur, akses, kunci=None, **kw):
+    k = kunci or (akses or {}).get("gemini_key")
+    if not k:
+        raise GagalAI("Kunci API Gemini belum diisi. Buka menu Koneksi → bagian Kunci AI.")
+    try:  # kunci dikirim lewat header, bukan di alamat, supaya tidak tercatat di log
+        # jalur gaya OpenAI memakai "Bearer"; jalur asli Google memakai x-goog-api-key (Bearer di sana dianggap OAuth)
+        kepala = {"Authorization": f"Bearer {k}"} if jalur.startswith("/openai/") else {"x-goog-api-key": k}
+        r = requests.request(metode, GEMINI + jalur, headers=kepala,
+                             timeout=kw.pop("timeout", 300), **kw)
+    except requests.RequestException:
+        raise GagalAI("Tidak bisa menghubungi Google Gemini. Cek internet.")
+    if r.status_code < 400:
+        try:
+            return r.json()
+        except ValueError:
+            raise GagalAI("Jawaban Gemini tidak terbaca. Coba lagi.")
+    try:
+        j = r.json()
+        e = (j[0] if isinstance(j, list) else j).get("error", {})
+    except (ValueError, AttributeError, IndexError, KeyError):
+        e = {}
+    if not isinstance(e, dict):
+        e = {"message": str(e)}
+    isi = " ".join(str(e.get("message") or r.text).split())[:200]
+    rincian = f"[{metode} {jalur.split('?')[0]} → {r.status_code} {e.get('status') or e.get('code') or ''}".strip() + f"] {isi}"
+    if r.status_code in (400, 401, 403) and ("api key" in isi.lower() or "API_KEY" in isi or "permission" in isi.lower()
+                                             or "authentication" in isi.lower()):
+        pesan = "Kunci API Gemini salah, sudah dihapus, atau belum diizinkan. Periksa di aistudio.google.com."
+    elif r.status_code == 429:
+        pesan = ("Kuota gratis Gemini habis untuk saat ini (batas per menit/per hari). Tunggu sebentar, coba model "
+                 "'Flash'/'Flash-Lite', atau aktifkan penagihan di Google AI Studio.")
+    elif r.status_code == 404:
+        pesan = "Model Gemini tidak ditemukan. Pilih model lain di menu Koneksi."
+    elif r.status_code >= 500:
+        pesan = "Layanan Gemini sedang sibuk atau bermasalah. Coba lagi beberapa menit lagi."
+    else:
+        pesan = "Gemini menolak permintaan."
+    raise GagalAI(f"{pesan} Rincian: {rincian}")
+
+
+def _versi(nama):
+    angka = re.findall(r"\d+(?:\.\d+)?", nama.replace("-", " "))
+    return float(angka[0]) if angka else 0.0
+
+
+def model_gemini(kunci):
+    """Daftar model teks Gemini yang bisa dipakai kunci ini: [(id, nama)], terbaik di depan. Sekaligus cek kunci."""
+    j = _minta_gemini("GET", "/models?pageSize=1000", None, kunci=kunci, timeout=30)
+    hasil = []
+    for m in j.get("models") or []:
+        mid = (m.get("name") or "").removeprefix("models/")
+        if (not mid.startswith("gemini") or "generateContent" not in (m.get("supportedGenerationMethods") or [])
+                or any(x in mid for x in _BUKAN_TEKS)):
+            continue
+        hasil.append((mid, m.get("displayName") or mid))
+    # urutan: versi terbaru dulu; dalam satu versi: Flash (hemat, kuota gratis besar) lalu Pro lalu Lite
+    def kunci_urut(x):
+        mid = x[0]
+        jenis = 0 if "flash" in mid and "lite" not in mid else 1 if "pro" in mid else 2
+        return (-_versi(mid), "preview" in mid or "exp" in mid, jenis, mid)
+    hasil.sort(key=kunci_urut)
+    if not hasil:
+        raise GagalAI("Kunci Gemini sah, tetapi tidak ada model teks yang bisa dipakai.")
+    return hasil
+
+
 def saldo(akses):
     """Sisa saldo GetRun dalam Rupiah."""
     return _minta("GET", "/balance", akses, timeout=30).get("available", 0)
@@ -99,8 +174,9 @@ def saldo(akses):
 
 def tes_kunci(akses):
     """Cek kunci (lewat saldo) lalu cek model. Mengembalikan (saldo, peringatan_model atau "").
-    Kunci yang sah tetap bisa disimpan walau modelnya sedang menolak; masalah model dilaporkan terpisah."""
-    s = saldo(akses)  # kunci salah -> GagalAI di sini, kunci tidak disimpan
+    Kunci yang sah tetap bisa disimpan walau modelnya sedang menolak; masalah model dilaporkan terpisah.
+    Gemini tidak punya saldo: saldo = None."""
+    s = None if pakai_gemini(akses) else saldo(akses)  # kunci salah -> GagalAI di sini, kunci tidak disimpan
     try:
         # batas jawaban cukup longgar: model yang selalu "berpikir" (mis. Opus 5.5) menolak batas yang terlalu kecil.
         # Yang ditagih hanya kata yang benar-benar dipakai, jadi tetap sangat murah.
@@ -111,12 +187,19 @@ def tes_kunci(akses):
 
 
 def _ngobrol(akses, tugas, max_tokens=8000):
-    """Satu permintaan teks. Mengembalikan (teks, biaya_rupiah)."""
-    j = _minta("POST", "/chat/completions", akses, json={
-        "model": akses.get("model") or MODEL_AWAL,
-        "messages": [{"role": "user", "content": tugas}],
-        "max_tokens": min(max_tokens, 16000),
-    })
+    """Satu permintaan teks (GetRun atau Gemini). Mengembalikan (teks, biaya_rupiah)."""
+    if pakai_gemini(akses):
+        j = _minta_gemini("POST", "/openai/chat/completions", akses, json={
+            "model": akses.get("gemini_model") or "gemini-flash-latest",
+            "messages": [{"role": "user", "content": tugas}],
+            "max_tokens": min(max(max_tokens, 4000), 32000),  # Gemini menghitung "berpikir" dalam batas ini
+        })
+    else:
+        j = _minta("POST", "/chat/completions", akses, json={
+            "model": akses.get("model") or MODEL_AWAL,
+            "messages": [{"role": "user", "content": tugas}],
+            "max_tokens": min(max_tokens, 16000),
+        })
     try:
         teks = j["choices"][0]["message"]["content"] or ""
     except (KeyError, IndexError, TypeError):
@@ -280,6 +363,8 @@ def naskah(akses, brand, ide):
 
 def suara(akses, teks, folder):
     """Ubah narasi menjadi suara AI (Gemini TTS lewat GetRun). Mengembalikan (nama_file, biaya)."""
+    if not (akses or {}).get("api_key"):
+        raise GagalAI("Suara AI memakai GetRun. Isi kunci GetRun di menu Koneksi, atau pakai rekaman suara Anda sendiri.")
     tugas = _minta("POST", "/tasks", akses, headers={"Idempotency-Key": uuid.uuid4().hex}, json={
         "model": TTS_MODEL,
         "input": {

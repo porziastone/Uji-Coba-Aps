@@ -241,12 +241,14 @@ def baca_brand():
 
 
 def akses_ai():
-    """Pengaturan GetRun: api_key, model, suara."""
+    """Pengaturan AI: penyedia (getrun/gemini), api_key, model, suara, gemini_key, gemini_model."""
     return toko.baca("ai")
 
 
 def kunci_ai():
-    return akses_ai().get("api_key", "")
+    """Kunci penyedia AI teks yang sedang dipakai (GetRun atau Gemini)."""
+    ak = akses_ai()
+    return ak.get("gemini_key", "") if ai.pakai_gemini(ak) else ak.get("api_key", "")
 
 
 def sekarang():
@@ -718,29 +720,63 @@ def koneksi():
                 cfg = {}
                 simpan_cfg(cfg)
                 flash("Koneksi dihapus dari laptop ini.", "ok")
-            elif aksi == "kunci_ai":
+            elif aksi == "kunci_ai":  # GetRun
                 lama = akses_ai()
                 k = fm.get("api_key", "").strip() or lama.get("api_key", "")
                 if not k.startswith("run_"):
                     raise ai.GagalAI("Kunci API GetRun biasanya diawali run_live_… Periksa lagi salinannya.")
                 model = fm.get("model") if fm.get("model") in dict(ai.MODEL_PILIHAN) else ai.MODEL_AWAL
-                baru = {"api_key": k, "model": model, "suara": fm.get("suara", "").strip() or ai.SUARA_AWAL}
-                s, masalah = ai.tes_kunci(baru)
+                baru = {**lama, "api_key": k, "model": model, "suara": fm.get("suara", "").strip() or ai.SUARA_AWAL,
+                        "penyedia": lama.get("penyedia") or "getrun"}
+                s, masalah = ai.tes_kunci({**baru, "penyedia": "getrun"})
                 toko.tulis("ai", baru)
                 rp = f"Rp {s:,.0f}".replace(",", ".")
                 if masalah:
-                    flash(f"Kunci AI sah dan tersimpan ✓ (saldo {rp}), tetapi model yang dipilih belum mau menjawab: "
-                          f"{masalah} Coba pilih model lain lalu Simpan lagi, atau tekan Tes AI beberapa menit lagi.", "w")
+                    flash(f"Kunci GetRun sah dan tersimpan ✓ (saldo {rp}), tetapi model yang dipilih belum mau menjawab: "
+                          f"{masalah} Coba pilih model lain lalu Simpan lagi, atau pakai Gemini.", "w")
                 else:
-                    flash(f"Pengaturan AI tersimpan dan berfungsi ✓ Saldo GetRun: {rp}", "ok")
-            elif aksi == "hapus_ai":
-                toko.tulis("ai", {})
-                flash("Kunci AI dihapus dari laptop ini.", "ok")
+                    flash(f"Pengaturan GetRun tersimpan dan berfungsi ✓ Saldo GetRun: {rp}", "ok")
+            elif aksi == "kunci_gemini":
+                lama = akses_ai()
+                k = fm.get("gemini_key", "").strip() or lama.get("gemini_key", "")
+                if not k:
+                    raise ai.GagalAI("Tempel kunci API Gemini dari aistudio.google.com (menu Kunci API).")
+                daftar = ai.model_gemini(k)  # sekaligus memastikan kuncinya sah
+                ids = [m for m, _ in daftar]
+                pilih = fm.get("gemini_model") or lama.get("gemini_model")
+                baru = {**lama, "gemini_key": k, "gemini_model": pilih if pilih in ids else ids[0],
+                        "gemini_daftar": daftar, "penyedia": "gemini"}
+                _, masalah = ai.tes_kunci(baru)
+                toko.tulis("ai", baru)
+                if masalah:
+                    flash(f"Kunci Gemini sah dan tersimpan ✓, tetapi model {baru['gemini_model']} belum mau menjawab: "
+                          f"{masalah} Coba pilih model lain lalu Simpan lagi.", "w")
+                else:
+                    flash(f"Gemini tersambung dan berfungsi ✓ AI teks sekarang memakai {baru['gemini_model']}.", "ok")
+            elif aksi == "penyedia":
+                lama = akses_ai()
+                p = "gemini" if fm.get("penyedia") == "gemini" else "getrun"
+                if not lama.get("gemini_key" if p == "gemini" else "api_key"):
+                    raise ai.GagalAI("Isi dulu kuncinya di bawah sebelum memilih penyedia ini.")
+                toko.tulis("ai", {**lama, "penyedia": p})
+                flash(f"AI teks sekarang memakai {'Gemini' if p == 'gemini' else 'GetRun'}.", "ok")
+            elif aksi in ("hapus_ai", "hapus_gemini"):
+                lama = akses_ai()
+                buang = ("gemini_key", "gemini_model", "gemini_daftar") if aksi == "hapus_gemini" else ("api_key", "model")
+                baru = {k: v for k, v in lama.items() if k not in buang}
+                if baru.get("penyedia") == ("gemini" if aksi == "hapus_gemini" else "getrun") or not baru.get("penyedia"):
+                    baru["penyedia"] = "getrun" if baru.get("api_key") else "gemini" if baru.get("gemini_key") else ""
+                toko.tulis("ai", baru)
+                flash(f"Kunci {'Gemini' if aksi == 'hapus_gemini' else 'GetRun'} dihapus.", "ok")
             elif aksi == "tes_ai":
-                s, masalah = ai.tes_kunci(akses_ai())
+                ak = akses_ai()
+                s, masalah = ai.tes_kunci(ak)
                 if masalah:
                     raise ai.GagalAI(masalah)
-                flash(f"AI berfungsi ✓ Saldo GetRun: Rp {s:,.0f}".replace(",", "."), "ok")
+                if ai.pakai_gemini(ak):
+                    flash(f"AI berfungsi ✓ Penyedia: Gemini ({ak.get('gemini_model')}).", "ok")
+                else:
+                    flash(f"AI berfungsi ✓ Penyedia: GetRun. Saldo: Rp {s:,.0f}".replace(",", "."), "ok")
             elif aksi == "tes":
                 pg = meta("GET", cfg["page_id"], params={"fields": "name,followers_count,fan_count", "access_token": cfg["page_token"]})
                 info = {"fb": pg}
