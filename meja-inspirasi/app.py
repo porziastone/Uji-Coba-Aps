@@ -1434,7 +1434,7 @@ def status_kalender(k):
     return k["status"] or "Belum"
 
 
-def impor_kalender(d, rows, sumber=None):
+def impor_kalender(d, rows, sumber=None, hapus_hilang=True):
     """Masukkan baris jadwal ke kalender. CSV biasa: cocokkan tanggal+topik. Worksheet (sumber='sheet'):
     cocokkan nomor konten di bulan yang sama, dan baris mendatang yang sudah tidak ada di worksheet dihapus
     (posting terjadwalnya ikut dibatalkan). Baris yang sudah dijadwalkan tidak diubah diam-diam.
@@ -1447,6 +1447,8 @@ def impor_kalender(d, rows, sumber=None):
         if sumber and (r.get("nomor") or "").strip():
             ada = d.execute("select id, posting_id from kalender where sumber=? and nomor=? and substr(jadwal,1,7)=?",
                             (sumber, r["nomor"].strip(), r["jadwal"][:7])).fetchone()
+            if ada and ada["id"] in terlihat:
+                ada = None  # nomor ganda di worksheet: cocokkan lewat tanggal+topik
         if not ada:
             ada = d.execute("select id, posting_id from kalender where jadwal=? and topik=?",
                             (r["jadwal"], r.get("topik", ""))).fetchone()
@@ -1468,10 +1470,11 @@ def impor_kalender(d, rows, sumber=None):
             ubah += 1
         if sumber:
             d.execute("update kalender set sumber=? where id=?", (sumber, ada["id"]))
-    if sumber and rows:
-        for k in d.execute("select k.id, k.posting_id, p.status from kalender k left join posting p on p.id=k.posting_id "
+    bulan = {r["jadwal"][:7] for r in rows}  # hanya bulan yang ada di worksheet: tab bulan lain tidak tersentuh
+    if sumber and rows and hapus_hilang:
+        for k in d.execute("select k.id, k.posting_id, k.jadwal, p.status from kalender k left join posting p on p.id=k.posting_id "
                            "where k.sumber=? and k.jadwal>?", (sumber, sekarang())).fetchall():
-            if k["id"] in terlihat or k["status"] in ("mengirim", "terkirim", "sebagian"):
+            if k["id"] in terlihat or k["jadwal"][:7] not in bulan or k["status"] in ("mengirim", "terkirim", "sebagian"):
                 continue
             if k["posting_id"]:
                 d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (k["posting_id"],))
@@ -1492,10 +1495,12 @@ def sinkron_sheet(b):
         if not rows:
             raise gdrive.GagalGoogle("worksheet kosong atau kolom tanggal tidak terbaca. " + " ".join(salah[:2]))
         with toko.Db(b) as d:
-            baru, ubah, lewat, hapus = impor_kalender(d, rows, "sheet")
+            baru, ubah, lewat, hapus = impor_kalender(d, rows, "sheet", hapus_hilang=not salah)
         pesan = f"{tgl_indo(sekarang())} {sekarang()[11:]}: {baru} baru, {ubah} diperbarui, {hapus} dihapus"
         if lewat:
             pesan += f", {lewat} sudah terjadwal (tidak diubah)"
+        if salah:  # baris rusak: jangan ada yang dihapus, supaya salah ketik tidak membatalkan jadwal
+            pesan += f". ⚠ {len(salah)} baris tidak terbaca ({salah[0]}); baris yang hilang tidak dihapus sampai diperbaiki"
     except gdrive.GagalGoogle as e:
         pesan = f"⚠ {tgl_indo(sekarang())} {sekarang()[11:]}: {e}"
     toko.tulis("google", {**baca_google(), "sinkron_waktu": sekarang(), "sinkron_pesan": pesan})
@@ -1736,6 +1741,26 @@ def autopilot_baris(d, k, ap):
     _catat_auto(d, k["id"], f"Reel siap ✓ Terjadwal {tgl_indo(jadwal)} jam {jadwal[11:]}.")
 
 
+def cek_video_reel(path):
+    """Syarat Reel Facebook/Instagram: tegak (9:16) dan 3–90 detik. Mengembalikan pesan salah atau ''."""
+    import imageio_ffmpeg
+    try:
+        gen = imageio_ffmpeg.read_frames(path)
+        meta = next(gen)
+        gen.close()
+    except Exception:
+        return "file tidak terbaca sebagai video."
+    lebar, tinggi = meta.get("size") or (0, 0)
+    if int(meta.get("rotate") or 0) % 180 == 90:  # video HP yang direkam tegak sering disimpan mendatar + tanda putar
+        lebar, tinggi = tinggi, lebar
+    durasi = float(meta.get("duration") or 0)
+    if lebar and tinggi and lebar >= tinggi:
+        return f"ukurannya {lebar}×{tinggi} (mendatar). Reel harus tegak 9:16, mis. 1080×1920."
+    if durasi and not 3 <= durasi <= 90:
+        return f"durasinya {durasi:.0f} detik. Reel harus 3–90 detik."
+    return ""
+
+
 def bahan_asli_drive(d, k, ap):
     """Konten berbahan foto/video asli: ambil file dari Google Drive (nama berawalan nomor konten), lalu jadwalkan."""
     gc = baca_google()
@@ -1750,7 +1775,12 @@ def bahan_asli_drive(d, k, ap):
         f = video[0]
         nama = f"asli_{k['id']}_{uuid.uuid4().hex[:6]}{os.path.splitext(f['name'])[1].lower() or '.mp4'}"
         _catat_auto(d, k["id"], f"Mengambil video {f['name']} dari Google Drive…")
-        gdrive.unduh(gc, f["id"], os.path.join(toko.folder("video"), nama))
+        path = gdrive.unduh(gc, f["id"], os.path.join(toko.folder("video"), nama))
+        salah = cek_video_reel(path)
+        if salah:
+            os.remove(path)
+            _catat_auto(d, k["id"], f"⚠ Video {f['name']} di Drive belum bisa jadi Reel: {salah} Ganti filenya; dicoba lagi 30 menit lagi.")
+            return
         toko.simpan("video", nama)
         naskah = {"judul_video": k["topik"] or f["name"], "adegan": [], "asli": True}
         vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,file,dibuat) values(?,?,?,?,?,?,?,?)",
@@ -1764,11 +1794,16 @@ def bahan_asli_drive(d, k, ap):
         ids = []
         _catat_auto(d, k["id"], f"Mengambil {len(gambar[:MAKS_FOTO])} foto dari Google Drive…")
         for f in gambar[:MAKS_FOTO]:
+            judul = os.path.splitext(f["name"])[0][:80]
+            lama = d.execute("select id from foto where judul=? order by id desc", (judul,)).fetchone()
+            if lama:  # sudah pernah diunduh (percobaan sebelumnya terputus): jangan dobel di galeri
+                ids.append(lama["id"])
+                continue
             nama = uuid.uuid4().hex[:12] + (os.path.splitext(f["name"])[1].lower() or ".jpg")
             gdrive.unduh(gc, f["id"], os.path.join(toko.folder("foto"), nama))
             toko.simpan("foto", nama)
             ids.append(d.execute("insert into foto(file,judul,dibuat) values(?,?,?)",
-                                 (nama, os.path.splitext(f["name"])[0][:80], sekarang())).lastrowid)
+                                 (nama, judul, sekarang())).lastrowid)
         d.execute("update kalender set drive_link=? where id=?", (gambar[0].get("webViewLink") or "", k["id"]))
         d.commit()
         jadwal = jadwalkan_konten(d, k, ids, ap["fb"], ap["ig"])
@@ -1804,7 +1839,8 @@ def simpan_hasil_drive(d, k):
             link = link or l_
         d.execute("update kalender set drive_link=? where id=?", (link or f"https://drive.google.com/drive/folders/{folder}", k["id"]))
     except gdrive.GagalGoogle as e:
-        d.execute("update kalender set drive_link=? where id=?", (f"⚠ Gagal menyimpan ke Drive: {e}", k["id"]))
+        d.execute("update kalender set drive_link=?, drive_coba=? where id=?",
+                  (f"⚠ Gagal menyimpan ke Drive (dicoba lagi 30 menit lagi): {e}", sekarang(), k["id"]))
     d.commit()
 
 
@@ -1814,31 +1850,33 @@ def jalankan_autopilot():
         try:
             toko.pakai(b)
             ap = baca_autopilot()
-            if not ap["aktif"]:
-                continue
             batas = (dt.datetime.now() + dt.timedelta(days=int(ap["hari"]))).strftime("%Y-%m-%dT%H:%M")
             tadi = (dt.datetime.now() - dt.timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M")
             with toko.Db(b) as d:
-                rows = d.execute("select k.*, p.status as p_status from kalender k left join posting p on p.id=k.posting_id "
-                                 "where k.jadwal>? and k.jadwal<=? and coalesce(k.tahan,0)=0 order by k.jadwal",
-                                 (sekarang(), batas)).fetchall()
-                for k in rows:
-                    if k["p_status"] or k["status"] == "Diposting manual":
-                        continue  # sudah terjadwal/terkirim; posting gagal ditangani lewat Jadwal & riwayat
-                    if (k["auto_pesan"] or "").startswith("⚠") and (k["auto_waktu"] or "") > tadi:
-                        continue  # baru gagal: tunggu 30 menit sebelum mencoba lagi
-                    try:
-                        autopilot_baris(d, k, ap)
-                    except (ai.GagalAI, GagalMeta) as e:
-                        _catat_auto(d, k["id"], f"⚠ {e}")
-                    except Exception as e:
-                        log.exception("[%s] Autopilot baris %s", b, k["id"])
-                        _catat_auto(d, k["id"], f"⚠ Kesalahan {e.__class__.__name__}. Dicoba lagi 30 menit lagi.")
+                if ap["aktif"]:
+                    rows = d.execute("select k.*, p.status as p_status from kalender k left join posting p on p.id=k.posting_id "
+                                     "where k.jadwal>? and k.jadwal<=? and coalesce(k.tahan,0)=0 order by k.jadwal",
+                                     (sekarang(), batas)).fetchall()
+                    for k in rows:
+                        if k["p_status"] or k["status"] == "Diposting manual":
+                            continue  # sudah terjadwal/terkirim; posting gagal ditangani lewat Jadwal & riwayat
+                        if (k["auto_pesan"] or "").startswith("⚠") and (k["auto_waktu"] or "") > tadi:
+                            continue  # baru gagal: tunggu 30 menit sebelum mencoba lagi
+                        try:
+                            autopilot_baris(d, k, ap)
+                        except (ai.GagalAI, GagalMeta, gdrive.GagalGoogle) as e:
+                            _catat_auto(d, k["id"], f"⚠ {e}")
+                        except Exception as e:
+                            log.exception("[%s] Autopilot baris %s", b, k["id"])
+                            _catat_auto(d, k["id"], f"⚠ Kesalahan {e.__class__.__name__}. Dicoba lagi 30 menit lagi.")
+                # Hasil yang sudah dijadwalkan (oleh Autopilot atau tombol) disalin ke Google Drive.
+                # Yang gagal dicoba lagi setelah 30 menit.
                 gc = baca_google()
                 if gdrive.tersambung(gc) and gc.get("folder_url"):
                     for k in d.execute("select k.* from kalender k join posting p on p.id=k.posting_id "
-                                       "where k.drive_link is null and k.jadwal>? and p.status in ('terjadwal','terkirim')",
-                                       (tadi,)).fetchall():
+                                       "where k.jadwal>? and p.status in ('terjadwal','terkirim') and "
+                                       "(k.drive_link is null or (k.drive_link like '⚠%' and coalesce(k.drive_coba,'')<?))",
+                                       (tadi, tadi)).fetchall():
                         simpan_hasil_drive(d, k)
         except Exception:
             log.exception("Autopilot error (%s)", b)
