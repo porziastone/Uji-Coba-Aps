@@ -744,15 +744,23 @@ def koneksi():
                 daftar = ai.model_gemini(k)  # sekaligus memastikan kuncinya sah
                 ids = [m for m, _ in daftar]
                 pilih = fm.get("gemini_model") or lama.get("gemini_model")
+                try:
+                    tts = ai.model_tts_gemini(k)
+                except ai.GagalAI:
+                    tts = []
+                sr = fm.get("gemini_suara") or lama.get("gemini_suara")
                 baru = {**lama, "gemini_key": k, "gemini_model": pilih if pilih in ids else ids[0],
-                        "gemini_daftar": daftar, "penyedia": "gemini"}
+                        "gemini_daftar": daftar, "penyedia": "gemini", "gemini_tts": tts[0] if tts else "",
+                        "gemini_suara": sr if sr in dict(ai.SUARA_GEMINI) else ai.SUARA_GEMINI_AWAL}
                 _, masalah = ai.tes_kunci(baru)
                 toko.tulis("ai", baru)
                 if masalah:
                     flash(f"Kunci Gemini sah dan tersimpan ✓, tetapi model {baru['gemini_model']} belum mau menjawab: "
                           f"{masalah} Coba pilih model lain lalu Simpan lagi.", "w")
                 else:
-                    flash(f"Gemini tersambung dan berfungsi ✓ AI teks sekarang memakai {baru['gemini_model']}.", "ok")
+                    flash(f"Gemini tersambung dan berfungsi ✓ AI teks memakai {baru['gemini_model']}"
+                          + (f", suara narasi memakai {baru['gemini_tts']} (suara {baru['gemini_suara']})." if tts else
+                             ". Model suara (TTS) tidak ditemukan untuk kunci ini: suara narasi tetap lewat GetRun."), "ok")
             elif aksi == "penyedia":
                 lama = akses_ai()
                 p = "gemini" if fm.get("penyedia") == "gemini" else "getrun"
@@ -788,7 +796,8 @@ def koneksi():
         if aksi != "tes":
             return redirect(url_for("koneksi"))
     return render_template("koneksi.html", info=info, hal="koneksi", akses=akses_ai(),
-                           model_pilihan=ai.MODEL_PILIHAN, model_awal=ai.MODEL_AWAL, suara_awal=ai.SUARA_AWAL)
+                           model_pilihan=ai.MODEL_PILIHAN, model_awal=ai.MODEL_AWAL, suara_awal=ai.SUARA_AWAL,
+                           suara_gemini=ai.SUARA_GEMINI, suara_gemini_awal=ai.SUARA_GEMINI_AWAL)
 
 
 def pakai_page(cfg, page_id):

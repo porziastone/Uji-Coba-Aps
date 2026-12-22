@@ -39,7 +39,7 @@
   {% set gem = akses.penyedia == 'gemini' %}
   {% if ada_ai %}
   <h2>AI teks memakai {{'Gemini' if gem else 'GetRun'}} ✓</h2>
-  <p class="mut">Dipakai untuk analisa tren, usulan konten, dan naskah video. Klik “Tes AI” untuk memastikan berfungsi.</p>
+  <p class="mut">Dipakai untuk analisa tren, usulan konten, naskah video{{', dan suara narasi' if gem and akses.gemini_tts else ''}}. Klik “Tes AI” untuk memastikan berfungsi.</p>
   <div class="row">
     <form method="post"><input type="hidden" name="aksi" value="tes_ai"><button class="btn p">Tes AI</button></form>
     {% if akses.api_key and akses.gemini_key %}
@@ -67,6 +67,11 @@
     </select>
     <div class="hint">Saran: model “Flash” (cepat, kuota gratis paling besar). “Pro” lebih pintar tetapi kuota gratisnya kecil.</div>
     {% endif %}
+    <label class="f" for="gemini_suara">Suara narasi untuk video Reels</label>
+    <select id="gemini_suara" name="gemini_suara" style="max-width:420px">
+      {% for k,t in suara_gemini %}<option value="{{k}}" {{'selected' if k==(akses.gemini_suara or suara_gemini_awal)}}>{{k}} ({{t}})</option>{% endfor %}
+    </select>
+    <div class="hint">{% if akses.gemini_tts %}Model suara: {{akses.gemini_tts}}. {% endif %}Coba beberapa suara di menu Video Reels → “Buat suara AI”, lalu pilih yang paling cocok.</div>
     <div class="row" style="margin-top:10px">
       <button class="btn p">{{'Simpan & pakai Gemini' if akses.gemini_key else 'Simpan & tes'}}</button>
     </div>
@@ -76,7 +81,7 @@
 
 <div class="card">
   <h2>GetRun{% if akses.api_key %} <span class="tag {{'ok' if not gem else ''}}">{{'dipakai' if not gem else 'tersimpan'}}</span>{% endif %}</h2>
-  <p class="mut sm">Masuk ke getrun.id, isi saldo (bisa QRIS), buat API key, lalu tempel di sini. <b>Suara AI untuk video</b> selalu memakai GetRun.</p>
+  <p class="mut sm">Masuk ke getrun.id, isi saldo (bisa QRIS), buat API key, lalu tempel di sini. Bila Gemini yang dipakai, suara narasi video juga lewat Gemini; bagian suara di bawah ini hanya untuk GetRun.</p>
   <form method="post" autocomplete="off">
     <input type="hidden" name="aksi" value="kunci_ai">
     <label class="f" for="api_key">{{'Ganti kunci API (kosongkan bila tetap)' if akses.api_key else 'Kunci API GetRun'}}</label>
@@ -85,7 +90,7 @@
     <select id="model" name="model" style="max-width:420px">
       {% for k,t in model_pilihan %}<option value="{{k}}" {{'selected' if k==(akses.model or model_awal)}}>{{t}}</option>{% endfor %}
     </select>
-    <label class="f" for="suara">Nama suara AI untuk video</label>
+    <label class="f" for="suara">Nama suara AI untuk video (GetRun)</label>
     <input type="text" id="suara" name="suara" value="{{akses.suara or suara_awal}}" style="max-width:420px">
     <div class="hint">Suara dari Gemini TTS di GetRun. Bila hasilnya kurang cocok, ganti dengan nama suara lain dari halaman model di getrun.id.</div>
     <button class="btn p" style="margin-top:10px">Simpan & tes</button>

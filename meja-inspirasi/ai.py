@@ -167,6 +167,53 @@ def model_gemini(kunci):
     return hasil
 
 
+# suara bawaan Gemini TTS (nama, sifat) — dipakai untuk pilihan di menu Koneksi
+SUARA_GEMINI = [("Sulafat", "hangat"), ("Achird", "ramah"), ("Charon", "informatif"), ("Kore", "tegas"),
+                ("Puck", "ceria"), ("Zephyr", "cerah"), ("Aoede", "santai"), ("Sadaltager", "berwawasan"),
+                ("Gacrux", "dewasa"), ("Algieba", "halus"), ("Iapetus", "jernih"), ("Orus", "mantap"),
+                ("Leda", "muda"), ("Vindemiatrix", "lembut"), ("Schedar", "tenang")]
+SUARA_GEMINI_AWAL = "Sulafat"
+
+
+def model_tts_gemini(kunci):
+    """Model suara (TTS) Gemini yang bisa dipakai kunci ini, terbaik di depan."""
+    j = _minta_gemini("GET", "/models?pageSize=1000", None, kunci=kunci, timeout=30)
+    ids = [(m.get("name") or "").removeprefix("models/") for m in j.get("models") or []
+           if "tts" in (m.get("name") or "") and "generateContent" in (m.get("supportedGenerationMethods") or [])]
+    return sorted(ids, key=lambda x: (-_versi(x), "pro" in x, "preview" in x, x))
+
+
+def _suara_gemini(akses, teks, folder):
+    import base64
+    import subprocess
+    import imageio_ffmpeg
+    k = akses.get("gemini_key")
+    model = akses.get("gemini_tts") or next(iter(model_tts_gemini(k)), None)
+    if not model:
+        raise GagalAI("Kunci Gemini ini belum punya model suara (TTS). Rekam suara sendiri dulu.")
+    nama_suara = akses.get("gemini_suara") or SUARA_GEMINI_AWAL
+    j = _minta_gemini("POST", f"/models/{model}:generateContent", akses, json={
+        "contents": [{"parts": [{"text": "Bacakan dalam Bahasa Indonesia dengan hangat dan percaya diri, seperti ahli "
+                                         f"yang bercerita, tempo santai:\n{teks}"}]}],
+        "generationConfig": {"responseModalities": ["AUDIO"],
+                             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": nama_suara}}}},
+    })
+    try:
+        bagian = j["candidates"][0]["content"]["parts"][0]["inlineData"]
+        pcm = base64.b64decode(bagian["data"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise GagalAI("Gemini tidak mengirim suara. Coba lagi, atau pilih nama suara lain di menu Koneksi.")
+    rate = re.search(r"rate=(\d+)", bagian.get("mimeType", ""))
+    nama = f"ai_{uuid.uuid4().hex[:10]}.mp3"
+    keluar = os.path.join(folder, nama)
+    # Gemini mengirim PCM mentah 16-bit mono; diubah ke MP3 supaya kecil dan bisa diputar di mana saja
+    r = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "s16le", "-ar", rate.group(1) if rate else "24000",
+                        "-ac", "1", "-i", "pipe:0", "-b:a", "96k", keluar], input=pcm, capture_output=True)
+    if r.returncode or not os.path.exists(keluar):
+        raise GagalAI("Suara dari Gemini gagal diubah ke MP3. Coba lagi.")
+    return nama, 0.0
+
+
 def saldo(akses):
     """Sisa saldo GetRun dalam Rupiah."""
     return _minta("GET", "/balance", akses, timeout=30).get("available", 0)
@@ -362,9 +409,12 @@ def naskah(akses, brand, ide):
 
 
 def suara(akses, teks, folder):
-    """Ubah narasi menjadi suara AI (Gemini TTS lewat GetRun). Mengembalikan (nama_file, biaya)."""
-    if not (akses or {}).get("api_key"):
-        raise GagalAI("Suara AI memakai GetRun. Isi kunci GetRun di menu Koneksi, atau pakai rekaman suara Anda sendiri.")
+    """Ubah narasi menjadi suara AI: Gemini langsung bila Gemini dipakai, selain itu lewat GetRun. (nama_file, biaya)."""
+    akses = akses or {}
+    if akses.get("gemini_key") and (pakai_gemini(akses) or not akses.get("api_key")):
+        return _suara_gemini(akses, teks, folder)
+    if not akses.get("api_key"):
+        raise GagalAI("Kunci AI belum diisi. Isi kunci Gemini di menu Koneksi, atau pakai rekaman suara Anda sendiri.")
     tugas = _minta("POST", "/tasks", akses, headers={"Idempotency-Key": uuid.uuid4().hex}, json={
         "model": TTS_MODEL,
         "input": {
