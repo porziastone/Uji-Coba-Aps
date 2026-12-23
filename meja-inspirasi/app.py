@@ -587,6 +587,8 @@ def terbitkan(pid):
 
 
 _kunci = threading.Lock()
+_jalan_kunci = threading.Lock()  # hanya satu putaran Autopilot sekaligus (putaran menitan & tombol Simpan)
+_jadwal_kunci = threading.Lock()  # satu konten kalender hanya punya satu posting
 _auto_kunci = threading.Lock()  # Autopilot & tombol Render tidak memesan gambar yang sama bersamaan
 
 
@@ -784,9 +786,13 @@ def aksi_jadwal(pid, aksi):
         else:
             flash("Posting ini sedang dikirim atau sudah terkirim. Tunggu sebentar lalu muat ulang halaman.", "w")
     elif aksi == "batal":
-        d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (pid,))
+        n = d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (pid,)).rowcount
+        # Autopilot menjadwalkan ulang konten kalender yang belum punya posting: tahan supaya benar-benar batal.
+        ditahan = n and baca_autopilot()["aktif"] and d.execute(
+            "update kalender set tahan=1, posting_id=null where posting_id=?", (pid,)).rowcount
         d.commit()
-        flash("Posting dibatalkan.", "ok")
+        flash("Posting dibatalkan." + (" Kontennya ditahan ✋ di Kalender konten; klik Lanjutkan di sana bila ingin "
+                                       "dijadwalkan lagi." if ditahan else ""), "ok")
     return redirect(url_for("jadwal"))
 
 
@@ -1572,17 +1578,23 @@ def kalender():
 
 def jadwalkan_konten(d, k, ids, ke_fb, ke_ig, alt="", video_id=None):
     """Buat posting terjadwal dari baris kalender (foto/carousel, atau Reel bila video_id). Mengembalikan jadwalnya."""
-    ada = k["posting_id"] and d.execute("select status from posting where id=?", (k["posting_id"],)).fetchone()
-    if ada:  # posting gagal/ditahan sebelumnya diganti yang baru
-        d.execute("delete from posting where id=?", (k["posting_id"],))
-    jadwal = k["jadwal"] if k["jadwal"] > sekarang() else sekarang()
-    cur = d.execute("insert into posting(foto_id,foto_ids,video_id,cap_fb,cap_ig,alt,komentar,ke_fb,ke_ig,jadwal,status,dibuat) "
-                    "values(?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (ids[0] if ids else None, json.dumps(ids), video_id, (k["caption"] or "").strip(), "", alt[:2000],
-                     (k["komentar"] or "").strip(), ke_fb, ke_ig, jadwal, "terjadwal", sekarang()))
-    d.execute("update kalender set posting_id=? where id=?", (cur.lastrowid, k["id"]))
-    d.commit()
-    return jadwal
+    with _jadwal_kunci:
+        # Baca ulang dari database: k bisa sudah basi bila konten yang sama baru saja dijadwalkan proses lain.
+        kini = d.execute("select posting_id from kalender where id=?", (k["id"],)).fetchone()
+        pid = kini["posting_id"] if kini else k["posting_id"]
+        ada = pid and d.execute("select status, jadwal from posting where id=?", (pid,)).fetchone()
+        if ada and ada["status"] in ("mengirim", "terkirim"):
+            return ada["jadwal"]  # sudah tayang: jangan dibuat dua kali
+        if ada:  # posting terjadwal/gagal sebelumnya diganti yang baru
+            d.execute("delete from posting where id=?", (pid,))
+        jadwal = k["jadwal"] if k["jadwal"] > sekarang() else sekarang()
+        cur = d.execute("insert into posting(foto_id,foto_ids,video_id,cap_fb,cap_ig,alt,komentar,ke_fb,ke_ig,jadwal,status,dibuat) "
+                        "values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (ids[0] if ids else None, json.dumps(ids), video_id, (k["caption"] or "").strip(), "", alt[:2000],
+                         (k["komentar"] or "").strip(), ke_fb, ke_ig, jadwal, "terjadwal", sekarang()))
+        d.execute("update kalender set posting_id=? where id=?", (cur.lastrowid, k["id"]))
+        d.commit()
+        return jadwal
 
 
 def mulai_render(d, k, daftar, rasio, ref=None):
@@ -1845,6 +1857,12 @@ def simpan_hasil_drive(d, k):
 
 
 def jalankan_autopilot():
+    """Satu putaran Autopilot. Putaran lain (mis. dari tombol Simpan) menunggu, supaya konten tidak terjadwal dobel."""
+    with _jalan_kunci:
+        _putaran_autopilot()
+
+
+def _putaran_autopilot():
     """Untuk setiap brand dengan Autopilot aktif: siapkan konten kalender yang tayang dalam H-x hari."""
     for b in BRANDS:
         try:
@@ -1862,6 +1880,9 @@ def jalankan_autopilot():
                             continue  # sudah terjadwal/terkirim; posting gagal ditangani lewat Jadwal & riwayat
                         if (k["auto_pesan"] or "").startswith("⚠") and (k["auto_waktu"] or "") > tadi:
                             continue  # baru gagal: tunggu 30 menit sebelum mencoba lagi
+                        kini = d.execute("select tahan, posting_id from kalender where id=?", (k["id"],)).fetchone()
+                        if not kini or kini["tahan"] or kini["posting_id"] != k["posting_id"]:
+                            continue  # ditahan, dihapus, atau dijadwalkan pengguna selagi putaran ini berjalan
                         try:
                             autopilot_baris(d, k, ap)
                         except (ai.GagalAI, GagalMeta, gdrive.GagalGoogle) as e:
