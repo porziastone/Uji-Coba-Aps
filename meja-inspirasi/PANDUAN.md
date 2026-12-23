@@ -153,6 +153,8 @@ Buat jadwal di Google Sheets, lalu unduh lewat **File → Download → CSV**. Ju
 
 \* **Bahan** yang mengandung kata **"AI"** memunculkan kotak **Render AI**. Untuk Reel, tulis prompt per gambar dengan awalan `Gambar A: …`, `Gambar B: …`, `Gambar C: …`, sehingga satu baris prompt menjadi satu kotak gambar.
 
+**Reel dari gambar Feed/Carousel (tanpa biaya gambar baru):** di kolom prompt baris Reel, tulis `Ambil gambar dari: 14, 15` (nomor konten di bulan yang sama). Autopilot menunggu gambar konten itu jadi, lalu memakai maksimal 5 gambar sesuai urutan untuk latar Reel. Sisi kiri dan kanan gambar 4:5 terpotong sekitar 30%, jadi objek utama sebaiknya di tengah. Kalau konten sumbernya gagal, Reel ikut menunggu.
+
 ### 3.2 Impor ke Kalender
 
 > **Sudah menyambungkan Google Sheets?** Langkah ini tidak perlu. Kalender **disinkron otomatis setiap 3 jam** dari worksheet. Untuk sinkron segera, klik **↻ Sinkronkan sekarang** di Kalender konten.

@@ -1366,10 +1366,49 @@ def baca_csv_kalender(isi):
     return hasil, salah
 
 
+_POLA_SUMBER = re.compile(r"^[ \t]*ambil gambar dari[^:\n]*:(.*)$", re.M | re.I)
+
+
+def sumber_gambar(k):
+    """Reel dengan baris 'Ambil gambar dari: 14, 15' di prompt: nomor konten yang gambarnya dipakai. Selain itu []."""
+    m = "reel" in (k["format"] or "").lower() and _POLA_SUMBER.search(k["prompt"] or "")
+    return list(dict.fromkeys(int(x) for x in re.findall(r"\d+", m.group(1)))) if m else []
+
+
+def gambar_sumber(d, k):
+    """(ID foto dari konten sumber sesuai urutan, nomor yang gambarnya belum siap, nomor yang tidak ada di kalender).
+    Sumber dicari di bulan yang sama dengan Reel."""
+    baris = {}
+    for r in d.execute("select * from kalender where jadwal like ? order by jadwal", (k["jadwal"][:7] + "%",)).fetchall():
+        angka = re.sub(r"\D", "", r["nomor"] or "")
+        if angka and r["id"] != k["id"]:
+            baris.setdefault(int(angka), r)
+    judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
+    ids, belum, hilang = [], [], []
+    for no in sumber_gambar(k):
+        r = baris.get(no)
+        if not r:
+            hilang.append(no)
+            continue
+        p = r["posting_id"] and d.execute("select * from posting where id=?", (r["posting_id"],)).fetchone()
+        punya = foto_posting(p) if p else []
+        if not punya:  # belum dijadwalkan (mis. ditahan): pakai hasil render bila semuanya sudah jadi
+            slot = slot_render(r, judul)[0]
+            punya = [x["id"] for x in slot] if slot and all(x["id"] for x in slot) else []
+        punya = [i for i in punya if i in judul]
+        if punya:
+            ids += [i for i in punya if i not in ids]
+        else:
+            belum.append(no)
+    return ids, belum, hilang
+
+
 def prompt_render(k):
     """Prompt gambar AI dari baris kalender: [(label, prompt)] dan rasio. Reel: baris 'Gambar A: …'; Feed: seluruh prompt."""
     teks = (k["prompt"] or "").strip()
     reel = "reel" in (k["format"] or "").lower()
+    if sumber_gambar(k):
+        return [], "9:16"  # Reel memakai gambar konten lain: tidak ada gambar baru yang dibuat
     daftar = [(m.group(1).upper(), m.group(2).strip()) for m in
               re.finditer(r"^\s*Gambar\s+([A-Z])[^:]*:\s*(.+)$", teks, re.M | re.I)]
     if not daftar and teks:
@@ -1690,7 +1729,7 @@ def mulai_render(d, k, daftar, rasio, ref=None):
 def buat_naskah_reel(d, k):
     """Naskah Reel dari baris kalender; foto latar = Gambar A, B, C. Mengembalikan id video. Bisa GagalAI."""
     ide = {"judul": k["topik"], "format": k["format"], "target": k["target"], "bahan": k["bahan"],
-           "caption": k["caption"], "panduan_rekam_dan_edit": k["prompt"], "catatan": k["catatan"]}
+           "caption": k["caption"], "panduan_rekam_dan_edit": _POLA_SUMBER.sub("", k["prompt"] or "").strip(), "catatan": k["catatan"]}
     catatan = ("Ide ini dari kalender konten. Ikuti pesan utama dan teks layar di 'panduan_rekam_dan_edit' sebisa "
                "mungkin, tetapi tetap tepat 5 adegan. Bila panduan meminta video pendek (misalnya maksimal 15 detik), "
                "buat narasi singkat: total 35-60 kata dan poin seperlunya. Caption sudah ada, jangan diulang utuh.")
@@ -1698,6 +1737,8 @@ def buat_naskah_reel(d, k):
     judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
     slot, lain, _ = slot_render(k, judul)
     latar = ([x["id"] for x in slot if x["id"]] or lain)[:5]  # urutan Gambar A, B, C
+    if sumber_gambar(k):
+        latar = gambar_sumber(d, k)[0][:5]
     vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,dibuat) values(?,?,?,?,?,?,?)",
                     (None, json.dumps(n, ensure_ascii=False), json.dumps(latar), "naskah", 0, b, sekarang())).lastrowid
     d.execute("update kalender set video_id=? where id=?", (vid, k["id"]))
@@ -1750,6 +1791,18 @@ def autopilot_baris(d, k, ap):
     """Satu langkah Autopilot untuk satu baris kalender. Dipanggil berulang (tiap menit) sampai konten terjadwal."""
     def ambil():
         return d.execute("select * from kalender where id=?", (k["id"],)).fetchone()
+    if sumber_gambar(k):  # Reel dari gambar konten lain: tunggu gambarnya siap, tidak membuat gambar baru
+        ids, belum, hilang = gambar_sumber(d, k)
+        if hilang or belum:
+            if hilang:
+                pesan = f"Menunggu: konten nomor {', '.join(map(str, hilang))} tidak ada di kalender bulan ini. Cek tulisan \u201cAmbil gambar dari\u201d."
+            else:
+                pesan = f"Menunggu gambar dari konten nomor {', '.join(map(str, belum))}\u2026"
+            if k["auto_pesan"] != pesan:
+                _catat_auto(d, k["id"], pesan)
+            return
+        siapkan_reel(d, k, ap, ids)
+        return
     daftar, rasio = prompt_render(k)
     if not (bahan_ai(k) and daftar):
         bahan_asli_drive(d, k, ap)
@@ -1776,11 +1829,15 @@ def autopilot_baris(d, k, ap):
         jadwal = jadwalkan_konten(d, k, ids[:MAKS_FOTO], ap["fb"], ap["ig"])
         _catat_auto(d, k["id"], f"Siap ✓ Terjadwal {tgl_indo(jadwal)} jam {jadwal[11:]}.")
         return
-    # 2b. Reel: naskah -> suara -> rakit -> jadwal
+    siapkan_reel(d, k, ap, ids)  # 2b
+
+
+def siapkan_reel(d, k, ap, ids):
+    """Satu langkah Reel dengan latar foto ids: naskah -> suara -> rakit -> jadwal."""
     v = k["video_id"] and d.execute("select * from video where id=?", (k["video_id"],)).fetchone()
     if not v:
         _catat_auto(d, k["id"], "Menulis naskah Reel…")
-        buat_naskah_reel(d, ambil())
+        buat_naskah_reel(d, d.execute("select * from kalender where id=?", (k["id"],)).fetchone())
         return
     if v["status"] == "merakit":
         return
@@ -1990,7 +2047,7 @@ def bersihkan_brand(d):
     selesai = {p["id"] for p in posting if p["status"] == "terkirim" and (p["tayang"] or p["jadwal"]) <= batas}
     if not selesai:
         return 0, 0
-    kal = d.execute("select id, folder, render, video_id, posting_id from kalender").fetchall()
+    kal = d.execute("select * from kalender").fetchall()
     videos = d.execute("select id, file, foto, naskah from video").fetchall()
     # pemakai: ID posting yang memakai berkas; None = dipakai sesuatu yang belum diposting (jangan dihapus)
     foto_pakai, video_pakai = {}, {}
@@ -2005,6 +2062,9 @@ def bersihkan_brand(d):
     for k in kal:
         for i in ids_render(k):
             foto_pakai.setdefault(i, set()).add(k["posting_id"])
+        if sumber_gambar(k):  # Reel yang akan/sudah memakai gambar konten lain
+            for i in gambar_sumber(d, k)[0]:
+                foto_pakai.setdefault(i, set()).add(k["posting_id"])
         if k["video_id"]:
             video_pakai.setdefault(k["video_id"], set()).add(k["posting_id"])
     folder_kal = {k["posting_id"]: k["folder"] or "" for k in kal if k["posting_id"]}
