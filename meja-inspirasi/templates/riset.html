@@ -3,13 +3,24 @@
 <div class="card">
   <div class="eyebrow">Riset & tren</div>
   <h1>Apa yang sedang ramai</h1>
-  <p class="mut">Setiap kali Anda membuat usulan, AI merangkum tren yang relevan dan mencatatnya di sini. Riset dipakai ulang di hari yang sama supaya hemat biaya.</p>
+  <p class="mut">Setiap kali Anda membuat usulan, aplikasi mengambil berita sebulan terakhir dari Google News, lalu AI merangkum yang nyambung dengan produk Anda. Tren tanpa sumber tidak ditampilkan. AI hanya membaca judul berita, jadi buka sumbernya sebelum memakai angka atau klaim penting.</p>
+  <p class="sm mut"><b>Topik yang dicari:</b> {{topik|join(', ') or 'belum ada'}}. <a href="/strategi#topik_berita">Ubah topik</a></p>
   <a class="btn p" href="/usulan">Buat usulan konten</a>
 </div>
 {% for r in rows %}
 <div class="card">
-  <div class="row"><b>{{r.tanggal|tgl}}</b>{% if r.arahan %}<span class="tag">Tema: {{r.arahan}}</span>{% endif %}<span class="sm mut">Rp {{'{:,.0f}'.format(r.biaya or 0).replace(',','.')}}</span></div>
-  <div class="cap" style="margin-top:10px">{{r.teks}}</div>
+  <div class="row"><b>{{r.tanggal|tgl}}</b>{% if r.arahan %}<span class="tag">Tema: {{r.arahan}}</span>{% endif %}<span class="sm mut">Rp {{'{:,.0f}'.format(r.biaya or 0).replace(',','.')}}</span>{% if not r.s %}<span class="tag w">Riset lama, tanpa sumber</span>{% endif %}</div>
+  {% if r.s %}
+  <p class="sm mut" style="margin:8px 0 0">{{r.s.berita}} berita dibaca · {{r.s.tren|length}} tren dipakai{% if r.s.dibuang %} · {{r.s.dibuang}} dibuang karena sumbernya tidak cocok{% endif %}{% if r.s.gagal %} · {{r.s.gagal}} dari {{r.s.topik}} topik gagal diambil{% endif %}</p>
+  {% for t in r.s.tren %}
+  <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
+    <b>{{t.judul}}</b>
+    <p style="margin:4px 0">{{t.isi}}</p>
+    {% if t.relevan %}<p class="sm" style="margin:4px 0"><b>Kaitan dengan produk:</b> {{t.relevan}}</p>{% endif %}
+    {% for x in t.sumber %}<div class="sm mut" style="overflow-wrap:anywhere">Sumber: <a href="{{x.url}}" target="_blank" rel="noopener noreferrer">{{x.judul}}</a> · {{x.media or 'Google News'}} · {{x.tanggal|tgl}}</div>{% endfor %}
+  </div>
+  {% else %}<p>Tidak ada berita yang cocok. Usulannya dibuat dari data brand saja, tanpa tren.</p>{% endfor %}
+  {% else %}<div class="cap" style="margin-top:10px">{{r.teks}}</div>{% endif %}
 </div>
 {% else %}
 <div class="card"><p class="mut">Belum ada riset. Riset dibuat otomatis saat Anda menekan “Buat 5 usulan”.</p></div>

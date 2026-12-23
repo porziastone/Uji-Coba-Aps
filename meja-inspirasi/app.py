@@ -33,6 +33,7 @@ except ImportError:  # Pillow opsional
     Image = None
 
 import ai
+import berita
 import gdrive
 import toko
 import video as perakit
@@ -1105,6 +1106,45 @@ def usulan():
                            ditolak=d.execute("select count(*) from usulan where status='ditolak'").fetchone()[0])
 
 
+def topik_berita(b):
+    """Topik yang dicari di Google News: isian Strategi brand, atau kata kunci SEO bila dikosongkan."""
+    return berita.pecah_topik(b.get("topik_berita")) or berita.pecah_topik(b.get("kata_kunci"))
+
+
+def ringkas_laporan():
+    """Hasil konten 90 hari terakhir sebagai bahan AI. Kosong bila datanya masih terlalu sedikit untuk disimpulkan."""
+    lap = toko.baca("laporan") or {}
+    if not lap.get("isi") or lap.get("page_id") != baca_cfg().get("page_id"):
+        return ""
+    batas = (dt.datetime.now() - dt.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M")
+    r = rekap([x for x in lap["isi"] if x["waktu"] >= batas])
+    if len(r["isi"]) < 5 or not r["terbaik"]:
+        return ""
+    return ("Rata-rata tanggapan per format: " + "; ".join(f"{f['nama']} {f['rata']:.1f} ({f['jumlah']} konten)" for f in r["format"])
+            + "\nPaling banyak ditanggapi:\n" + "\n".join(
+                f"- {x['format']}: {' '.join((x['teks'] or '(tanpa teks)').split())[:120]}" for x in r["terbaik"]))
+
+
+def buat_riset(d, brand, tgl, arahan):
+    """Kumpulkan berita, minta AI merangkum yang nyambung, lalu simpan beserta sumbernya. Mengembalikan baris riset."""
+    topik = ([" ".join(arahan.split())[:80]] if arahan else []) + topik_berita(brand)
+    isi, gagal = berita.kumpulkan(topik)
+    tren, dibuang, biaya = ai.riset(akses_ai(), brand, tgl, isi, arahan)
+    sumber = {"tren": tren, "berita": len(isi), "gagal": gagal, "topik": min(len(topik), berita.MAKS_TOPIK), "dibuang": dibuang}
+    rid = d.execute("insert into riset(tanggal,arahan,teks,biaya,dibuat,sumber) values(?,?,?,?,?,?)",
+                    (hari_ini(), arahan, ai.teks_tren(tren), biaya, sekarang(), json.dumps(sumber, ensure_ascii=False))).lastrowid
+    d.commit()
+    return d.execute("select * from riset where id=?", (rid,)).fetchone()
+
+
+def isi_riset(r):
+    """Tren + sumber dari baris riset. None untuk riset lama yang dibuat tanpa sumber."""
+    try:
+        return json.loads(r["sumber"] or "null")
+    except ValueError:
+        return None
+
+
 @app.post("/usulan/buat")
 def usulan_buat():
     b = baca_brand()
@@ -1116,23 +1156,26 @@ def usulan_buat():
     tgl = tgl_indo(hari_ini())
     try:
         r = d.execute("select * from riset where tanggal=? and arahan=? order by id desc", (hari_ini(), arahan)).fetchone()
-        if r and "riset_baru" not in request.form:
-            rid, teks = r["id"], r["teks"]  # riset hari ini dipakai ulang supaya hemat
-        else:
-            teks, b = ai.riset(akses_ai(), baca_brand(), tgl, arahan)
-            rid = d.execute("insert into riset(tanggal,arahan,teks,biaya,dibuat) values(?,?,?,?,?)",
-                            (hari_ini(), arahan, teks, b, sekarang())).lastrowid
-            d.commit()
+        # riset hari ini dipakai ulang supaya hemat, kecuali yang belum menemukan tren bersumber
+        if not r or "riset_baru" in request.form or not (isi_riset(r) or {}).get("tren"):
+            r = buat_riset(d, b, tgl, arahan)
+        rid, teks, s = r["id"], r["teks"], isi_riset(r)
         catatan = "\n".join(f"- [{x['status']}] {json.loads(x['data'])['judul']}: {x['catatan']}" for x in d.execute(
             "select * from usulan where catatan!='' order by id desc limit 12"))
         judul = "\n".join("- " + json.loads(x["data"])["judul"] for x in d.execute(
             "select data from usulan order by id desc limit 40"))
-        hasil, b = ai.usulan(akses_ai(), baca_brand(), tgl, teks, catatan, judul, arahan)
+        hasil, biaya = ai.usulan(akses_ai(), b, tgl, teks, catatan, judul, arahan, ringkas_laporan())
         for i, x in enumerate(hasil):
             d.execute("insert into usulan(riset_id,tanggal,data,status,catatan,biaya,dibuat) values(?,?,?,?,?,?,?)",
-                      (rid, hari_ini(), json.dumps(x, ensure_ascii=False), "baru", "", b if i == 0 else 0, sekarang()))
+                      (rid, hari_ini(), json.dumps(x, ensure_ascii=False), "baru", "", biaya if i == 0 else 0, sekarang()))
         d.commit()
-        flash(f"{len(hasil)} usulan baru siap ditinjau.", "ok")
+        if s["tren"]:
+            flash(f"{len(hasil)} usulan baru siap ditinjau, dengan bahan {len(s['tren'])} tren dari berita asli. "
+                  "Sumbernya ada di menu Riset & tren.", "ok")
+        elif s["gagal"] and s["gagal"] == s["topik"]:
+            flash(f"Google News tidak bisa dihubungi, jadi {len(hasil)} usulan ini dibuat dari data brand saja, tanpa tren.", "w")
+        else:
+            flash(f"Tidak ada berita yang cocok, jadi {len(hasil)} usulan ini dibuat dari data brand saja, tanpa tren.", "w")
     except ai.GagalAI as e:
         flash(str(e), "b")
     return redirect(url_for("usulan"))
@@ -1171,7 +1214,8 @@ def usulan_aksi(uid, aksi):
 @app.route("/riset")
 def riset():
     rows = db().execute("select * from riset order by id desc limit 20").fetchall()
-    return render_template("riset.html", rows=rows, hal="riset")
+    return render_template("riset.html", rows=[dict(r) | {"s": isi_riset(r)} for r in rows], topik=topik_berita(baca_brand())[:berita.MAKS_TOPIK],
+                           hal="riset")
 
 
 # ---------------------------------------------------------------- video Reels

@@ -3,11 +3,11 @@
 <form class="card" method="post" action="/usulan/buat" id="frmBuat">
   <div class="eyebrow">Usulan konten AI</div>
   <h1>5 ide konten untuk hari ini</h1>
-  <p class="mut">AI merangkum tren yang relevan, lalu menghubungkannya dengan produk {{nama_brand}}. Anda yang memutuskan: setujui, minta revisi, atau tolak. Punya info tren terbaru? Tulis di arahan tema supaya ide makin kekinian.</p>
+  <p class="mut">Aplikasi mengambil berita sebulan terakhir, AI memilih yang nyambung dengan produk {{nama_brand}}, lalu membuat idenya. Anda yang memutuskan: setujui, minta revisi, atau tolak.</p>
   {% if not ada_ai %}
   <div class="flash w">Kunci AI belum diisi. <a href="/koneksi#ai">Isi di menu Koneksi</a> dulu.</div>
   {% else %}
-  <label class="f" for="arahan">Arahan tema <span class="mut sm">(boleh dikosongkan)</span></label>
+  <label class="f" for="arahan">Arahan tema <span class="mut sm">(boleh dikosongkan; ikut dicari di Google News, jadi tulis singkat)</span></label>
   <input type="text" id="arahan" name="arahan" maxlength="500" placeholder="Contoh: fokus kantor proyek untuk kontraktor, atau ide usaha musim hujan">
   <label class="chk" style="margin-top:6px"><input type="checkbox" name="riset_baru"> Riset ulang dari awal <span class="mut sm">(biasanya tidak perlu; riset hari ini dipakai ulang supaya hemat)</span></label>
   <div class="row" style="margin-top:10px">

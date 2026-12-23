@@ -40,7 +40,7 @@ Meja Inspirasi adalah meja kerja media sosial untuk **Sanubari Container** dan *
 | **Ringkasan** | Halaman depan: status koneksi, jumlah posting terjadwal, dan 5 posting terakhir |
 | **Usulan konten** | AI membuat 5 ide konten lengkap dengan caption |
 | **Video Reels** | Membuat video Reels dari ide konten dan foto |
-| **Riset & tren** | Catatan tren yang dirangkum AI, dibuat otomatis saat membuat usulan |
+| **Riset & tren** | Tren dari berita asli sebulan terakhir, lengkap dengan link sumbernya |
 | **Strategi brand** | Data brand yang dibaca AI: produk, target, gaya bahasa, hashtag |
 | **Kalender konten** | Rencana posting bulanan dari file CSV, tempat kerja utama |
 | **+ Buat posting manual** | Posting satu foto atau carousel tanpa lewat kalender |
@@ -280,7 +280,7 @@ Menu **Jadwal & riwayat** menampilkan semua posting. Lencana **▶ Reel** menand
 
 Menu **Usulan konten**.
 1. (Opsional) Isi **Arahan tema**, misalnya *"fokus dapur untuk Ramadan"*.
-2. Klik **Buat 5 usulan**. AI meriset tren lalu membuat 5 ide, lengkap dengan:
+2. Klik **Buat 5 usulan**. Aplikasi mengambil berita sebulan terakhir dari Google News, AI memilih yang cocok, lalu membuat 5 ide, lengkap dengan:
    - Caption Facebook, Instagram, dan **Threads**,
    - teks alt,
    - saran foto/video yang perlu disiapkan,
@@ -294,6 +294,13 @@ Menu **Usulan konten**.
    - **🎬 Jadikan video Reels**.
 
 Centang **Riset ulang dari awal** hanya kalau perlu. Normalnya riset hari ini dipakai ulang supaya hemat.
+
+**Dari mana trennya?** Buka menu **Riset & tren**. Setiap tren menampilkan judul berita, media, tanggal, dan linknya.
+- Tren tanpa sumber yang cocok dibuang. Kalau tidak ada berita yang cocok, aplikasi mengatakannya dan membuat ide dari data brand saja.
+- AI hanya membaca **judul** berita. Buka linknya dulu sebelum memakai angka atau klaim penting.
+- Topik yang dicari bisa diubah di **Strategi brand → Topik berita untuk riset tren** (maksimal 10). Kata umum seperti *"tren desain rumah"* hasilnya lebih baik daripada kata yang terlalu khusus.
+- Yang dikirim ke Google hanya kata topik dan arahan tema, jadi jangan menulis data pelanggan di arahan tema.
+- Kalau data **Laporan** sudah cukup (minimal 5 konten dalam 90 hari), AI juga melihat konten mana yang paling disukai.
 
 ### 4.2 Posting manual
 
