@@ -40,7 +40,7 @@ Meja Inspirasi adalah meja kerja media sosial untuk **Sanubari Container** dan *
 | **Ringkasan** | Halaman depan: status koneksi, jumlah posting terjadwal, dan 5 posting terakhir |
 | **Usulan konten** | AI membuat 5 ide konten lengkap dengan caption |
 | **Video Reels** | Membuat video Reels dari ide konten dan foto |
-| **Riset & tren** | Catatan tren yang dirangkum AI, dibuat otomatis saat membuat usulan |
+| **Riset & tren** | Tren dari berita asli sebulan terakhir, lengkap dengan link sumbernya |
 | **Strategi brand** | Data brand yang dibaca AI: produk, target, gaya bahasa, hashtag |
 | **Kalender konten** | Rencana posting bulanan dari file CSV, tempat kerja utama |
 | **+ Buat posting manual** | Posting satu foto atau carousel tanpa lewat kalender |
@@ -130,7 +130,7 @@ Ringkasnya:
 Worksheet Google Sheets (sinkron otomatis) atau CSV → Kalender → (Autopilot mengerjakan sisanya, lihat 3.6) → Render AI gambar
    ├─ Feed (foto/carousel) → Unggah hasil → terjadwal otomatis
    └─ Reel → Buat Reel → Rakit video → Jadwalkan Reel → terjadwal otomatis
-→ Tayang di FB & IG (+ komentar pertama) → nyalakan label AI di Instagram
+→ Tayang di FB & IG (+ komentar pertama + label AI di Instagram)
 ```
 
 ### 3.1 Siapkan file CSV jadwal
@@ -152,6 +152,8 @@ Buat jadwal di Google Sheets, lalu unduh lewat **File → Download → CSV**. Ju
 | **Folder**, **Nama File**, **Catatan** | bebas | – |
 
 \* **Bahan** yang mengandung kata **"AI"** memunculkan kotak **Render AI**. Untuk Reel, tulis prompt per gambar dengan awalan `Gambar A: …`, `Gambar B: …`, `Gambar C: …`, sehingga satu baris prompt menjadi satu kotak gambar.
+
+**Reel dari gambar Feed/Carousel (tanpa biaya gambar baru):** di kolom prompt baris Reel, tulis `Ambil gambar dari: 14, 15` (nomor konten di bulan yang sama). Autopilot menunggu gambar konten itu jadi, lalu memakai maksimal 5 gambar sesuai urutan untuk latar Reel. Sisi kiri dan kanan gambar 4:5 terpotong sekitar 30%, jadi objek utama sebaiknya di tengah. Kalau konten sumbernya gagal, Reel ikut menunggu.
 
 ### 3.2 Impor ke Kalender
 
@@ -278,7 +280,7 @@ Menu **Jadwal & riwayat** menampilkan semua posting. Lencana **▶ Reel** menand
 
 Menu **Usulan konten**.
 1. (Opsional) Isi **Arahan tema**, misalnya *"fokus dapur untuk Ramadan"*.
-2. Klik **Buat 5 usulan**. AI meriset tren lalu membuat 5 ide, lengkap dengan:
+2. Klik **Buat 5 usulan**. Aplikasi mengambil berita sebulan terakhir dari Google News, AI memilih yang cocok, lalu membuat 5 ide, lengkap dengan:
    - Caption Facebook, Instagram, dan **Threads**,
    - teks alt,
    - saran foto/video yang perlu disiapkan,
@@ -292,6 +294,13 @@ Menu **Usulan konten**.
    - **🎬 Jadikan video Reels**.
 
 Centang **Riset ulang dari awal** hanya kalau perlu. Normalnya riset hari ini dipakai ulang supaya hemat.
+
+**Dari mana trennya?** Buka menu **Riset & tren**. Setiap tren menampilkan judul berita, media, tanggal, dan linknya.
+- Tren tanpa sumber yang cocok dibuang. Kalau tidak ada berita yang cocok, aplikasi mengatakannya dan membuat ide dari data brand saja.
+- AI hanya membaca **judul** berita. Buka linknya dulu sebelum memakai angka atau klaim penting.
+- Topik yang dicari bisa diubah di **Strategi brand → Topik berita untuk riset tren** (maksimal 10). Kata umum seperti *"tren desain rumah"* hasilnya lebih baik daripada kata yang terlalu khusus.
+- Yang dikirim ke Google hanya kata topik dan arahan tema, jadi jangan menulis data pelanggan di arahan tema.
+- Kalau data **Laporan** sudah cukup (minimal 5 konten dalam 90 hari), AI juga melihat konten mana yang paling disukai.
 
 ### 4.2 Posting manual
 
@@ -329,7 +338,7 @@ Menu **Laporan** menampilkan hasil 7, 30, atau 90 hari terakhir dari Facebook da
 
 ## 5. Setelah konten tayang
 
-- **Label AI di Instagram.** Untuk konten dengan gambar AI, buka postingnya di aplikasi Instagram, pilih **Edit**, lalu nyalakan **Label AI** ("Dibuat dengan AI"). Label ini tidak bisa dipasang otomatis dari aplikasi.
+- **Label AI** ("Dibuat dengan AI") dipasang otomatis di Instagram dan Reel Facebook untuk konten dengan gambar atau suara buatan AI. Pesan hasil menyebut *"+ label AI"*. Kalau pesannya *"nyalakan label AI di aplikasi Instagram"*, buka postingnya, pilih **Edit**, lalu nyalakan **Label AI**. Untuk Feed dan carousel Facebook, Meta belum menyediakan label otomatis. Gambar AI buatan luar yang ditaruh di Drive hanya dikenali kalau kolom **Bahan** menyebut kata **AI**.
 - Cek **komentar pertama**. Kalau pesan hasil menyebut *"komentar pertama gagal"*, tempel komentar secara manual (lihat [bagian 7](#7-kalau-ada-masalah)).
 - Balas komentar dan DM dari aplikasi FB/IG, karena fitur Inbox belum ada.
 
@@ -386,7 +395,7 @@ Saat melapor masalah, kirim **foto layar pesan merah di bagian atas halaman**. P
 
 - **Inbox pesan** (balas DM/komentar dari aplikasi).
 - Posting otomatis ke **Threads**.
-- **Label AI** Instagram otomatis (harus dinyalakan manual di aplikasi Instagram).
+- **Label AI** otomatis untuk Feed dan carousel **Facebook** (belum disediakan Meta).
 - **Komentar pertama** otomatis baru jalan setelah izin komentar ditambahkan di aplikasi Meta.
 - Membuat **kalender sebulan otomatis dengan AI** (saat ini kalender dari CSV).
 - Menulis kembali **link hasil** ke kolom "Link Hasil" di worksheet (link hasil saat ini tampil di aplikasi).

@@ -33,6 +33,7 @@ except ImportError:  # Pillow opsional
     Image = None
 
 import ai
+import berita
 import gdrive
 import toko
 import video as perakit
@@ -364,6 +365,39 @@ def _kirim_alt(jalur, isi, kunci, hasil, label, **kw):
         return j
 
 
+def _kirim_label_ai(jalur, isi, label_ai, kirim=None):
+    """POST ke Meta dengan label "Dibuat dengan AI" bila perlu; bila Meta menolak labelnya, kirim tanpa label supaya
+    posting tetap jalan. Hanya untuk langkah yang belum menayangkan apa pun, kecuali Meta menolak parameternya (kode 100).
+    Mengembalikan (jawaban, label terpasang)."""
+    kirim = kirim or (lambda x: meta("POST", jalur, data=x))
+    if not label_ai:
+        return kirim(dict(isi)), False
+    try:
+        return kirim({**isi, "is_ai_generated": "true"}), True
+    except GagalMeta as e:
+        if e.kode != 100:
+            raise
+        return kirim(dict(isi)), False
+
+
+def pakai_ai(c, p):
+    """True bila gambar atau suara posting ini buatan AI (berkas buatan aplikasi bernama ai_…, atau kolom Bahan menyebut AI)."""
+    ids, vo = foto_posting(p), ""
+    if p["video_id"]:
+        v = c.execute("select foto, vo, naskah from video where id=?", (p["video_id"],)).fetchone()
+        if v:
+            asli = '"asli": true' in (v["naskah"] or "")
+            ids, vo = ids + ([] if asli else _id_json(v["foto"])), v["vo"] or ""
+    if vo.startswith("ai_"):
+        return True
+    for i in ids:
+        f = c.execute("select file from foto where id=?", (i,)).fetchone()
+        if f and (f["file"] or "").startswith("ai_"):
+            return True
+    k = c.execute("select bahan from kalender where posting_id=?", (p["id"],)).fetchone()
+    return bool(k and bahan_ai(k))
+
+
 def _buka_dan_kirim(jalur, isi, kw):
     if "berkas" in kw:
         with open(kw["berkas"], "rb") as fh:
@@ -400,8 +434,10 @@ def _kirim_fb(page, tok, path_list, alts, caption, hasil):
     return meta("POST", f"{page}/feed", data={"message": caption, "access_token": tok, **lampiran})["id"]
 
 
-def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
-    """IG butuh alamat foto online: tiap foto dititipkan dulu sebagai foto tersembunyi di Page."""
+def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil, label_ai=False):
+    """IG butuh alamat foto online: tiap foto dititipkan dulu sebagai foto tersembunyi di Page.
+    Mengembalikan (id, label AI terpasang). Carousel: label hanya di wadah induk (aturan Meta)."""
+    berlabel = False
     titipan, jpgs = [], []
     try:
         wadah_anak = []
@@ -421,16 +457,19 @@ def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
                 isi["is_carousel_item"] = "true"
             if alt:
                 isi["alt_text"] = alt
-            w = _kirim_alt(f"{ig}/media", isi, "alt_text", hasil, "Instagram")["id"]
+            j, ok_label = _kirim_label_ai(f"{ig}/media", isi, label_ai and len(path_list) == 1,
+                                          lambda x: _kirim_alt(f"{ig}/media", x, "alt_text", hasil, "Instagram"))
+            w, berlabel = j["id"], berlabel or ok_label
             _tunggu_ig(w, tok)
             wadah_anak.append(w)
         if len(wadah_anak) == 1:
             wadah = wadah_anak[0]
         else:
-            wadah = meta("POST", f"{ig}/media", data={"media_type": "CAROUSEL", "children": ",".join(wadah_anak),
-                                                     "caption": caption, "access_token": tok})["id"]
+            j, berlabel = _kirim_label_ai(f"{ig}/media", {"media_type": "CAROUSEL", "children": ",".join(wadah_anak),
+                                                          "caption": caption, "access_token": tok}, label_ai)
+            wadah = j["id"]
             _tunggu_ig(wadah, tok)
-        return meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"]
+        return meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"], berlabel
     finally:
         for jpg in jpgs:  # JPG sementara selalu dihapus, berhasil atau gagal
             try:
@@ -474,12 +513,13 @@ def _rupload(url, tok, path):
         raise GagalMeta(f"Meta menolak unggahan video: {e.get('message') or str(j)[:200]}")
 
 
-def _kirim_reel_fb(page, tok, path, caption):
+def _kirim_reel_fb(page, tok, path, caption, label_ai=False):
+    """Mengembalikan (id, label AI terpasang)."""
     awal = meta("POST", f"{page}/video_reels", data={"upload_phase": "start", "access_token": tok})
     vid = awal["video_id"]
     _rupload(awal.get("upload_url") or f"{RUPLOAD}/video-upload/{GRAPH.rsplit('/', 1)[-1]}/{vid}", tok, path)
-    meta("POST", f"{page}/video_reels", data={"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
-                                              "description": caption, "access_token": tok})
+    _, berlabel = _kirim_label_ai(f"{page}/video_reels", {"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+                                                          "description": caption, "access_token": tok}, label_ai)
     for _ in range(40):  # tunggu Facebook selesai memproses (maks ± 4 menit) supaya komentar pertama bisa masuk
         st = (meta("GET", vid, params={"fields": "status", "access_token": tok}).get("status") or {})
         if st.get("video_status") in ("error", "upload_failed", "expired"):
@@ -488,17 +528,18 @@ def _kirim_reel_fb(page, tok, path, caption):
         if (st.get("publishing_phase") or {}).get("status") == "complete" or st.get("video_status") == "ready":
             break
         time.sleep(6)
-    return vid
+    return vid, berlabel
 
 
-def _kirim_reel_ig(ig, tok, path, caption):
-    w = meta("POST", f"{ig}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption,
-                                          "share_to_feed": "true", "access_token": tok})
+def _kirim_reel_ig(ig, tok, path, caption, label_ai=False):
+    """Mengembalikan (id, label AI terpasang)."""
+    w, berlabel = _kirim_label_ai(f"{ig}/media", {"media_type": "REELS", "upload_type": "resumable", "caption": caption,
+                                                  "share_to_feed": "true", "access_token": tok}, label_ai)
     _rupload(w.get("uri") or f"{RUPLOAD}/ig-api-upload/{GRAPH.rsplit('/', 1)[-1]}/{w['id']}", tok, path)
     for _ in range(40):  # Instagram memproses video: cek tiap 8 detik, maks ± 5 menit
         j = meta("GET", w["id"], params={"fields": "status_code,status", "access_token": tok})
         if j.get("status_code") == "FINISHED":
-            return meta("POST", f"{ig}/media_publish", data={"creation_id": w["id"], "access_token": tok})["id"]
+            return meta("POST", f"{ig}/media_publish", data={"creation_id": w["id"], "access_token": tok})["id"], berlabel
         if j.get("status_code") in ("ERROR", "EXPIRED"):
             raise GagalMeta(f"Instagram menolak video ini ({j.get('status') or j.get('status_code')}).")
         time.sleep(8)
@@ -533,6 +574,10 @@ def terbitkan(pid):
     tok, page, ig = cfg.get("page_token"), cfg.get("page_id"), cfg.get("ig_id")
     hasil, ok, fb_id, ig_id = [], 0, p["fb_id"], p["ig_id"]
     target = int(p["ke_fb"]) + int(p["ke_ig"])
+    label_ai = pakai_ai(c, p)
+
+    def info_label(berlabel):
+        return "" if not label_ai else " + label AI" if berlabel else " (nyalakan label AI di aplikasi Instagram)"
     video = None
     if "video_id" in p.keys() and p["video_id"]:
         v = c.execute("select file from video where id=?", (p["video_id"],)).fetchone()
@@ -554,9 +599,9 @@ def terbitkan(pid):
             try:
                 if p["ke_fb"] and not fb_id:
                     try:
-                        fb_id = _kirim_reel_fb(page, tok, kirim, p["cap_fb"])
+                        fb_id, berlabel = _kirim_reel_fb(page, tok, kirim, p["cap_fb"], label_ai)
                         _catat_id(c, pid, "fb_id", fb_id)
-                        hasil.append("Facebook: Reel terkirim ✓")
+                        hasil.append("Facebook: Reel terkirim ✓" + (" + label AI" if berlabel else ""))
                         ok += 1
                         if komentar:
                             hasil.append(_komentar_pertama("Facebook", fb_id, komentar, tok, "pages_manage_engagement"))
@@ -567,9 +612,9 @@ def terbitkan(pid):
                         hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
                     else:
                         try:
-                            ig_id = _kirim_reel_ig(ig, tok, kirim, p["cap_ig"] or p["cap_fb"])
+                            ig_id, berlabel = _kirim_reel_ig(ig, tok, kirim, p["cap_ig"] or p["cap_fb"], label_ai)
                             _catat_id(c, pid, "ig_id", ig_id)
-                            hasil.append("Instagram: Reel terkirim ✓ (nyalakan label AI di aplikasi Instagram)")
+                            hasil.append("Instagram: Reel terkirim ✓" + info_label(berlabel))
                             ok += 1
                             if komentar:
                                 hasil.append(_komentar_pertama("Instagram", ig_id, komentar, tok, "instagram_manage_comments"))
@@ -609,9 +654,9 @@ def terbitkan(pid):
                 hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
             else:
                 try:
-                    ig_id = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil)
+                    ig_id, berlabel = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil, label_ai)
                     _catat_id(c, pid, "ig_id", ig_id)
-                    hasil.append(f"Instagram: terkirim{jenis} ✓")
+                    hasil.append(f"Instagram: terkirim{jenis} ✓" + info_label(berlabel))
                     ok += 1
                     if komentar:
                         hasil.append(_komentar_pertama("Instagram", ig_id, komentar, tok, "instagram_manage_comments"))
@@ -1061,6 +1106,45 @@ def usulan():
                            ditolak=d.execute("select count(*) from usulan where status='ditolak'").fetchone()[0])
 
 
+def topik_berita(b):
+    """Topik yang dicari di Google News: isian Strategi brand, atau kata kunci SEO bila dikosongkan."""
+    return berita.pecah_topik(b.get("topik_berita")) or berita.pecah_topik(b.get("kata_kunci"))
+
+
+def ringkas_laporan():
+    """Hasil konten 90 hari terakhir sebagai bahan AI. Kosong bila datanya masih terlalu sedikit untuk disimpulkan."""
+    lap = toko.baca("laporan") or {}
+    if not lap.get("isi") or lap.get("page_id") != baca_cfg().get("page_id"):
+        return ""
+    batas = (dt.datetime.now() - dt.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M")
+    r = rekap([x for x in lap["isi"] if x["waktu"] >= batas])
+    if len(r["isi"]) < 5 or not r["terbaik"]:
+        return ""
+    return ("Rata-rata tanggapan per format: " + "; ".join(f"{f['nama']} {f['rata']:.1f} ({f['jumlah']} konten)" for f in r["format"])
+            + "\nPaling banyak ditanggapi:\n" + "\n".join(
+                f"- {x['format']}: {' '.join((x['teks'] or '(tanpa teks)').split())[:120]}" for x in r["terbaik"]))
+
+
+def buat_riset(d, brand, tgl, arahan):
+    """Kumpulkan berita, minta AI merangkum yang nyambung, lalu simpan beserta sumbernya. Mengembalikan baris riset."""
+    topik = ([" ".join(arahan.split())[:80]] if arahan else []) + topik_berita(brand)
+    isi, gagal = berita.kumpulkan(topik)
+    tren, dibuang, biaya = ai.riset(akses_ai(), brand, tgl, isi, arahan)
+    sumber = {"tren": tren, "berita": len(isi), "gagal": gagal, "topik": min(len(topik), berita.MAKS_TOPIK), "dibuang": dibuang}
+    rid = d.execute("insert into riset(tanggal,arahan,teks,biaya,dibuat,sumber) values(?,?,?,?,?,?)",
+                    (hari_ini(), arahan, ai.teks_tren(tren), biaya, sekarang(), json.dumps(sumber, ensure_ascii=False))).lastrowid
+    d.commit()
+    return d.execute("select * from riset where id=?", (rid,)).fetchone()
+
+
+def isi_riset(r):
+    """Tren + sumber dari baris riset. None untuk riset lama yang dibuat tanpa sumber."""
+    try:
+        return json.loads(r["sumber"] or "null")
+    except ValueError:
+        return None
+
+
 @app.post("/usulan/buat")
 def usulan_buat():
     b = baca_brand()
@@ -1072,23 +1156,26 @@ def usulan_buat():
     tgl = tgl_indo(hari_ini())
     try:
         r = d.execute("select * from riset where tanggal=? and arahan=? order by id desc", (hari_ini(), arahan)).fetchone()
-        if r and "riset_baru" not in request.form:
-            rid, teks = r["id"], r["teks"]  # riset hari ini dipakai ulang supaya hemat
-        else:
-            teks, b = ai.riset(akses_ai(), baca_brand(), tgl, arahan)
-            rid = d.execute("insert into riset(tanggal,arahan,teks,biaya,dibuat) values(?,?,?,?,?)",
-                            (hari_ini(), arahan, teks, b, sekarang())).lastrowid
-            d.commit()
+        # riset hari ini dipakai ulang supaya hemat, kecuali yang belum menemukan tren bersumber
+        if not r or "riset_baru" in request.form or not (isi_riset(r) or {}).get("tren"):
+            r = buat_riset(d, b, tgl, arahan)
+        rid, teks, s = r["id"], r["teks"], isi_riset(r)
         catatan = "\n".join(f"- [{x['status']}] {json.loads(x['data'])['judul']}: {x['catatan']}" for x in d.execute(
             "select * from usulan where catatan!='' order by id desc limit 12"))
         judul = "\n".join("- " + json.loads(x["data"])["judul"] for x in d.execute(
             "select data from usulan order by id desc limit 40"))
-        hasil, b = ai.usulan(akses_ai(), baca_brand(), tgl, teks, catatan, judul, arahan)
+        hasil, biaya = ai.usulan(akses_ai(), b, tgl, teks, catatan, judul, arahan, ringkas_laporan())
         for i, x in enumerate(hasil):
             d.execute("insert into usulan(riset_id,tanggal,data,status,catatan,biaya,dibuat) values(?,?,?,?,?,?,?)",
-                      (rid, hari_ini(), json.dumps(x, ensure_ascii=False), "baru", "", b if i == 0 else 0, sekarang()))
+                      (rid, hari_ini(), json.dumps(x, ensure_ascii=False), "baru", "", biaya if i == 0 else 0, sekarang()))
         d.commit()
-        flash(f"{len(hasil)} usulan baru siap ditinjau.", "ok")
+        if s["tren"]:
+            flash(f"{len(hasil)} usulan baru siap ditinjau, dengan bahan {len(s['tren'])} tren dari berita asli. "
+                  "Sumbernya ada di menu Riset & tren.", "ok")
+        elif s["gagal"] and s["gagal"] == s["topik"]:
+            flash(f"Google News tidak bisa dihubungi, jadi {len(hasil)} usulan ini dibuat dari data brand saja, tanpa tren.", "w")
+        else:
+            flash(f"Tidak ada berita yang cocok, jadi {len(hasil)} usulan ini dibuat dari data brand saja, tanpa tren.", "w")
     except ai.GagalAI as e:
         flash(str(e), "b")
     return redirect(url_for("usulan"))
@@ -1127,7 +1214,8 @@ def usulan_aksi(uid, aksi):
 @app.route("/riset")
 def riset():
     rows = db().execute("select * from riset order by id desc limit 20").fetchall()
-    return render_template("riset.html", rows=rows, hal="riset")
+    return render_template("riset.html", rows=[dict(r) | {"s": isi_riset(r)} for r in rows], topik=topik_berita(baca_brand())[:berita.MAKS_TOPIK],
+                           hal="riset")
 
 
 # ---------------------------------------------------------------- video Reels
@@ -1366,10 +1454,49 @@ def baca_csv_kalender(isi):
     return hasil, salah
 
 
+_POLA_SUMBER = re.compile(r"^[ \t]*ambil gambar dari[^:\n]*:(.*)$", re.M | re.I)
+
+
+def sumber_gambar(k):
+    """Reel dengan baris 'Ambil gambar dari: 14, 15' di prompt: nomor konten yang gambarnya dipakai. Selain itu []."""
+    m = "reel" in (k["format"] or "").lower() and _POLA_SUMBER.search(k["prompt"] or "")
+    return list(dict.fromkeys(int(x) for x in re.findall(r"\d+", m.group(1)))) if m else []
+
+
+def gambar_sumber(d, k):
+    """(ID foto dari konten sumber sesuai urutan, nomor yang gambarnya belum siap, nomor yang tidak ada di kalender).
+    Sumber dicari di bulan yang sama dengan Reel."""
+    baris = {}
+    for r in d.execute("select * from kalender where jadwal like ? order by jadwal", (k["jadwal"][:7] + "%",)).fetchall():
+        angka = re.sub(r"\D", "", r["nomor"] or "")
+        if angka and r["id"] != k["id"]:
+            baris.setdefault(int(angka), r)
+    judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
+    ids, belum, hilang = [], [], []
+    for no in sumber_gambar(k):
+        r = baris.get(no)
+        if not r:
+            hilang.append(no)
+            continue
+        p = r["posting_id"] and d.execute("select * from posting where id=?", (r["posting_id"],)).fetchone()
+        punya = foto_posting(p) if p else []
+        if not punya:  # belum dijadwalkan (mis. ditahan): pakai hasil render bila semuanya sudah jadi
+            slot = slot_render(r, judul)[0]
+            punya = [x["id"] for x in slot] if slot and all(x["id"] for x in slot) else []
+        punya = [i for i in punya if i in judul]
+        if punya:
+            ids += [i for i in punya if i not in ids]
+        else:
+            belum.append(no)
+    return ids, belum, hilang
+
+
 def prompt_render(k):
     """Prompt gambar AI dari baris kalender: [(label, prompt)] dan rasio. Reel: baris 'Gambar A: …'; Feed: seluruh prompt."""
     teks = (k["prompt"] or "").strip()
     reel = "reel" in (k["format"] or "").lower()
+    if sumber_gambar(k):
+        return [], "9:16"  # Reel memakai gambar konten lain: tidak ada gambar baru yang dibuat
     daftar = [(m.group(1).upper(), m.group(2).strip()) for m in
               re.finditer(r"^\s*Gambar\s+([A-Z])[^:]*:\s*(.+)$", teks, re.M | re.I)]
     if not daftar and teks:
@@ -1690,7 +1817,7 @@ def mulai_render(d, k, daftar, rasio, ref=None):
 def buat_naskah_reel(d, k):
     """Naskah Reel dari baris kalender; foto latar = Gambar A, B, C. Mengembalikan id video. Bisa GagalAI."""
     ide = {"judul": k["topik"], "format": k["format"], "target": k["target"], "bahan": k["bahan"],
-           "caption": k["caption"], "panduan_rekam_dan_edit": k["prompt"], "catatan": k["catatan"]}
+           "caption": k["caption"], "panduan_rekam_dan_edit": _POLA_SUMBER.sub("", k["prompt"] or "").strip(), "catatan": k["catatan"]}
     catatan = ("Ide ini dari kalender konten. Ikuti pesan utama dan teks layar di 'panduan_rekam_dan_edit' sebisa "
                "mungkin, tetapi tetap tepat 5 adegan. Bila panduan meminta video pendek (misalnya maksimal 15 detik), "
                "buat narasi singkat: total 35-60 kata dan poin seperlunya. Caption sudah ada, jangan diulang utuh.")
@@ -1698,6 +1825,8 @@ def buat_naskah_reel(d, k):
     judul = {r["id"]: r["judul"] for r in d.execute("select id, judul from foto")}
     slot, lain, _ = slot_render(k, judul)
     latar = ([x["id"] for x in slot if x["id"]] or lain)[:5]  # urutan Gambar A, B, C
+    if sumber_gambar(k):
+        latar = gambar_sumber(d, k)[0][:5]
     vid = d.execute("insert into video(usulan_id,naskah,foto,status,progres,biaya,dibuat) values(?,?,?,?,?,?,?)",
                     (None, json.dumps(n, ensure_ascii=False), json.dumps(latar), "naskah", 0, b, sekarang())).lastrowid
     d.execute("update kalender set video_id=? where id=?", (vid, k["id"]))
@@ -1750,6 +1879,18 @@ def autopilot_baris(d, k, ap):
     """Satu langkah Autopilot untuk satu baris kalender. Dipanggil berulang (tiap menit) sampai konten terjadwal."""
     def ambil():
         return d.execute("select * from kalender where id=?", (k["id"],)).fetchone()
+    if sumber_gambar(k):  # Reel dari gambar konten lain: tunggu gambarnya siap, tidak membuat gambar baru
+        ids, belum, hilang = gambar_sumber(d, k)
+        if hilang or belum:
+            if hilang:
+                pesan = f"Menunggu: konten nomor {', '.join(map(str, hilang))} tidak ada di kalender bulan ini. Cek tulisan \u201cAmbil gambar dari\u201d."
+            else:
+                pesan = f"Menunggu gambar dari konten nomor {', '.join(map(str, belum))}\u2026"
+            if k["auto_pesan"] != pesan:
+                _catat_auto(d, k["id"], pesan)
+            return
+        siapkan_reel(d, k, ap, ids)
+        return
     daftar, rasio = prompt_render(k)
     if not (bahan_ai(k) and daftar):
         bahan_asli_drive(d, k, ap)
@@ -1776,11 +1917,15 @@ def autopilot_baris(d, k, ap):
         jadwal = jadwalkan_konten(d, k, ids[:MAKS_FOTO], ap["fb"], ap["ig"])
         _catat_auto(d, k["id"], f"Siap ✓ Terjadwal {tgl_indo(jadwal)} jam {jadwal[11:]}.")
         return
-    # 2b. Reel: naskah -> suara -> rakit -> jadwal
+    siapkan_reel(d, k, ap, ids)  # 2b
+
+
+def siapkan_reel(d, k, ap, ids):
+    """Satu langkah Reel dengan latar foto ids: naskah -> suara -> rakit -> jadwal."""
     v = k["video_id"] and d.execute("select * from video where id=?", (k["video_id"],)).fetchone()
     if not v:
         _catat_auto(d, k["id"], "Menulis naskah Reel…")
-        buat_naskah_reel(d, ambil())
+        buat_naskah_reel(d, d.execute("select * from kalender where id=?", (k["id"],)).fetchone())
         return
     if v["status"] == "merakit":
         return
@@ -1990,7 +2135,7 @@ def bersihkan_brand(d):
     selesai = {p["id"] for p in posting if p["status"] == "terkirim" and (p["tayang"] or p["jadwal"]) <= batas}
     if not selesai:
         return 0, 0
-    kal = d.execute("select id, folder, render, video_id, posting_id from kalender").fetchall()
+    kal = d.execute("select * from kalender").fetchall()
     videos = d.execute("select id, file, foto, naskah from video").fetchall()
     # pemakai: ID posting yang memakai berkas; None = dipakai sesuatu yang belum diposting (jangan dihapus)
     foto_pakai, video_pakai = {}, {}
@@ -2005,6 +2150,9 @@ def bersihkan_brand(d):
     for k in kal:
         for i in ids_render(k):
             foto_pakai.setdefault(i, set()).add(k["posting_id"])
+        if sumber_gambar(k):  # Reel yang akan/sudah memakai gambar konten lain
+            for i in gambar_sumber(d, k)[0]:
+                foto_pakai.setdefault(i, set()).add(k["posting_id"])
         if k["video_id"]:
             video_pakai.setdefault(k["video_id"], set()).add(k["posting_id"])
     folder_kal = {k["posting_id"]: k["folder"] or "" for k in kal if k["posting_id"]}
