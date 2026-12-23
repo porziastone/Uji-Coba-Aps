@@ -111,8 +111,9 @@ details.act{margin-top:10px}details.act summary{list-style:none}details.act summ
   <a class="nav {{'on' if hal=='posting'}}" href="/posting/baru">+ Buat posting manual</a>
   <a class="nav {{'on' if hal=='jadwal'}}" href="/jadwal">Jadwal & riwayat</a>
   <a class="nav {{'on' if hal=='galeri'}}" href="/galeri">Galeri foto</a>
+  <a class="nav {{'on' if hal=='laporan'}}" href="/laporan">Laporan</a>
   <div class="grp">Tahap berikutnya</div>
-  {% for k,t in [('inbox','Inbox pesan'),('laporan','Laporan')] %}
+  {% for k,t in [('inbox','Inbox pesan')] %}
   <a class="nav off {{'on' if hal==k}}" href="/segera/{{k}}">{{t}}<small>segera</small></a>
   {% endfor %}
   <div class="grp">Pengaturan</div>
