@@ -48,7 +48,7 @@ Meja Inspirasi adalah meja kerja media sosial untuk **Sanubari Container** dan *
 | **Galeri foto** | Semua foto proyek dan hasil Render AI |
 | **Koneksi FB, IG & AI** | Sambungan ke Facebook/Instagram dan kunci AI |
 
-Bagian *Tahap berikutnya* (Inbox pesan, Laporan) belum aktif.
+Bagian *Tahap berikutnya* (Inbox pesan) belum aktif.
 
 ---
 
@@ -307,6 +307,7 @@ Menu **+ Buat posting manual**.
 Menu **Galeri foto**: tempat semua foto proyek dan hasil Render AI.
 - Unggah foto JPG/PNG/WEBP. Bisa beberapa sekaligus.
 - Foto yang sedang dipakai di posting terjadwal tidak bisa dihapus.
+- **Hapus otomatis setelah tayang**: foto dan video yang sudah terkirim lengkap dihapus dari server paling lambat 2 hari kemudian. Syaratnya, salinan yang sama persis masih ada di folder Google Drive. Postingan di Facebook/Instagram dan file di Drive tidak ikut terhapus. Foto yang Anda unggah sendiri ke Galeri, foto contoh (judul berisi *sample*/*contoh*), dan foto yang masih dipakai konten lain tidak dihapus. Bisa dimatikan lewat centang di halaman Galeri.
 - Simpan juga **foto sample batu/slab asli** di sini untuk dijadikan "foto contoh" saat Render AI.
 
 ### 4.4 Video Reels dari usulan
@@ -316,6 +317,13 @@ Menu **Video Reels**. Pilih usulan konten, lalu klik **Tulis naskah video**. Lan
 ### 4.5 Threads
 
 Aplikasi baru membuat **caption Threads** di Usulan konten. Posting ke Threads untuk sekarang **manual**: salin caption, lalu posting lewat aplikasi Threads.
+
+### 4.5 Laporan
+
+Menu **Laporan** menampilkan hasil 7, 30, atau 90 hari terakhir dari Facebook dan Instagram: jangkauan, suka, komentar, dibagikan, disimpan, pengikut, jenis konten yang paling ditanggapi, dan 5 konten terbaik.
+- Data diperbarui sendiri tiap 12 jam, atau klik **↻ Perbarui sekarang**. Angka dari Meta bisa terlambat 1–2 hari.
+- Angka jangkauan perlu izin `read_insights` (Facebook) dan `instagram_manage_insights` (Instagram) di aplikasi Meta, lalu kunci akses baru. Tanpa izin itu, jumlah suka dan komentar tetap tampil.
+- Untuk Facebook, angka jangkauan hanya diberikan Meta untuk Page dengan minimal 100 suka.
 
 ---
 
@@ -376,7 +384,7 @@ Saat melapor masalah, kirim **foto layar pesan merah di bagian atas halaman**. P
 
 ## 9. Yang belum tersedia
 
-- **Inbox pesan** (balas DM/komentar dari aplikasi) dan **Laporan** (statistik).
+- **Inbox pesan** (balas DM/komentar dari aplikasi).
 - Posting otomatis ke **Threads**.
 - **Label AI** Instagram otomatis (harus dinyalakan manual di aplikasi Instagram).
 - **Komentar pertama** otomatis baru jalan setelah izin komentar ditambahkan di aplikasi Meta.

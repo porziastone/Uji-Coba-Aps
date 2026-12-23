@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block judul %}Laporan{% endblock %}
+{% block isi %}
+{% macro n(v) %}{{'–' if v is none else '{:,}'.format(v|int)|replace(',','.')}}{% endmacro %}
+<style>
+.kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}.tbl th{text-align:right;color:var(--mut);font-weight:600;font-size:13px;padding:6px 8px}
+.tbl td{text-align:right;padding:9px 8px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}.tbl th:first-child,.tbl td:first-child{text-align:left}
+.gulir{overflow-x:auto}
+.batang{display:grid;grid-template-columns:90px minmax(0,1fr) 150px;gap:12px;align-items:center;padding:7px 0}
+.batang i{display:block;height:16px;background:var(--acc);border-radius:0 4px 4px 0;min-width:2px}
+@media(max-width:620px){.kpi{grid-template-columns:repeat(2,minmax(0,1fr))}.batang{grid-template-columns:70px minmax(0,1fr)}.batang span:last-child{grid-column:2}}
+</style>
+<div class="card">
+  <div class="eyebrow">Laporan</div>
+  <h1>Hasil {{hari}} hari terakhir</h1>
+  <p class="mut">{% if lap.waktu %}Data dari Facebook dan Instagram, diambil {{lap.waktu|tgl}} jam {{lap.waktu[11:]}}. Diperbarui sendiri tiap 12 jam. Angka dari Meta bisa terlambat 1–2 hari.{% elif not tersambung %}Sambungkan dulu Facebook dan Instagram di menu Koneksi.{% else %}Belum ada data. Klik Perbarui sekarang.{% endif %}</p>
+  <div class="row">
+    {% for h in (7,30,90) %}<a class="btn {{'p' if h==hari}}" href="/laporan?hari={{h}}" {{'aria-current=page' if h==hari}}>{{h}} hari</a>{% endfor %}
+    {% if tersambung %}<form method="post" action="/laporan/perbarui?hari={{hari}}" style="margin-left:auto"><button class="btn" {{'disabled' if jalan}}>{{'Sedang mengambil data…' if jalan else '↻ Perbarui sekarang'}}</button></form>{% endif %}
+  </div>
+</div>
+{% for m in lap.masalah or [] %}<div class="flash w">{{m}}</div>{% endfor %}
+{% if lap.waktu %}
+<div class="kpi">
+  <div class="card"><span class="sm mut">Konten tayang</span><div class="big">{{n(r.total.jumlah)}}</div><div class="hint">Facebook {{r.fb.jumlah}} · Instagram {{r.ig.jumlah}}</div></div>
+  <div class="card"><span class="sm mut">Jangkauan</span><div class="big">{{n(r.total.jangkauan)}}</div><div class="hint">Jumlah orang yang melihat tiap konten</div></div>
+  <div class="card"><span class="sm mut">Suka</span><div class="big">{{n(r.total.suka)}}</div></div>
+  <div class="card"><span class="sm mut">Komentar</span><div class="big">{{n(r.total.komentar)}}</div></div>
+  <div class="card"><span class="sm mut">Dibagikan</span><div class="big">{{n(r.total.bagikan)}}</div></div>
+  <div class="card"><span class="sm mut">Disimpan (Instagram)</span><div class="big">{{n(r.ig.simpan)}}</div></div>
+</div>
+<div class="card">
+  <h2>Facebook dan Instagram</h2>
+  <div class="gulir"><table class="tbl"><thead><tr><th></th><th>Pengikut</th><th>Konten</th><th>Jangkauan</th><th>Dilihat</th><th>Suka</th><th>Komentar</th><th>Dibagikan</th></tr></thead><tbody>
+  {% for k,t in (('fb','Facebook'),('ig','Instagram')) %}{% set x=r[k] %}<tr><td><span class="tag {{k}}">{{t}}</span></td>
+    <td>{{n(ikut[k].kini)}}{% if ikut[k].naik is not none %} <span class="sm mut">({{'%+d'|format(ikut[k].naik)}} sejak {{ikut[k].sejak[8:10]|int}}/{{ikut[k].sejak[5:7]|int}})</span>{% endif %}</td>
+    <td>{{n(x.jumlah)}}</td><td>{{n(x.jangkauan)}}</td><td>{{n(x.dilihat)}}</td><td>{{n(x.suka)}}</td><td>{{n(x.komentar)}}</td><td>{{n(x.bagikan)}}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p class="hint">Orang yang melihat beberapa konten terhitung beberapa kali di Jangkauan. Tanda – berarti Meta belum memberi angkanya.</p>
+</div>
+{% if r.format %}
+<div class="card">
+  <h2>Jenis konten yang paling ditanggapi</h2>
+  <p class="mut sm">Rata-rata suka, komentar, dibagikan, dan disimpan per konten.</p>
+  {% set puncak = r.format[0].rata or 1 %}
+  {% for f in r.format %}<div class="batang" title="{{f.nama}}: {{f.total}} tanggapan dari {{f.jumlah}} konten"><b>{{f.nama}}</b><div><i style="width:{{(f.rata/puncak*100)|round(1)}}%"></i></div><span class="sm"><b>{{('%.1f'|format(f.rata))|replace('.',',')}}</b> <span class="mut">dari {{f.jumlah}} konten</span></span></div>{% endfor %}
+</div>
+{% endif %}
+{% macro baris(x) %}
+  <div>{% if x.gambar %}<img class="thumb" src="{{x.gambar}}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">{% endif %}
+    <div style="flex:1;min-width:220px"><b>{{(x.teks or 'Tanpa caption')|truncate(90)}}</b>
+      <div class="sm mut">{{x.waktu|tgl}} · {{x.format}}</div>
+      <div class="sm" style="margin-top:3px">Jangkauan {{n(x.jangkauan)}} · Suka {{n(x.suka)}} · Komentar {{n(x.komentar)}} · Dibagikan {{n(x.bagikan)}}{% if x.dari=='ig' %} · Disimpan {{n(x.simpan)}}{% endif %}</div></div>
+    <span class="tag {{x.dari}}">{{'Facebook' if x.dari=='fb' else 'Instagram'}}</span>
+    {% if x.link %}<a class="btn" href="{{x.link}}" target="_blank" rel="noopener">Buka</a>{% endif %}</div>
+{% endmacro %}
+<div class="card"><h2>Konten terbaik</h2>
+  {% if r.terbaik %}<p class="mut sm">Diurutkan dari tanggapan terbanyak, lalu jangkauan.</p><div class="list">{% for x in r.terbaik %}{{baris(x)}}{% endfor %}</div>
+  {% else %}<p class="mut">Belum ada konten yang mendapat tanggapan di periode ini.</p>{% endif %}</div>
+<div class="card"><details><summary><b>Semua konten ({{r.isi|length}})</b></summary><div class="list">{% for x in r.isi %}{{baris(x)}}{% else %}<p class="mut">Tidak ada konten di periode ini.</p>{% endfor %}</div></details></div>
+{% endif %}
+{% if jalan %}<script>setTimeout(()=>location.href='/laporan?hari={{hari}}',8000)</script>{% endif %}
+{% endblock %}

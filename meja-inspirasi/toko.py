@@ -178,6 +178,7 @@ def siapkan_db(b):
     tambahan = ["alter table posting add column alt text",  # kolom baru untuk database lama
                 "alter table posting add column foto_ids text",  # carousel: daftar ID foto (JSON)
                 "alter table posting add column komentar text",  # komentar pertama setelah posting tayang
+                "alter table posting add column tayang text",  # waktu terakhir dikirim, untuk hapus otomatis
                 "alter table kalender add column video_id integer",  # Reel yang dibuat dari baris kalender
                 "alter table kalender add column render text",
                 "alter table kalender add column render_tugas text",

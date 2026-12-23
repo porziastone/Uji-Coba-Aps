@@ -6,6 +6,7 @@ Dua cara menjalankan:
 - Online (Render + Supabase): isi MEJA_BRANDS dan MEJA_PASSWORD_<BRAND> -> satu layanan untuk semua brand,
   setiap brand login dengan akunnya sendiri. Lihat DEPLOY.md.
 """
+import hashlib
 import datetime as dt
 import hmac
 import json
@@ -285,7 +286,7 @@ def sekarang():
 
 # ---------------------------------------------------------------- Meta
 class GagalMeta(Exception):
-    pass
+    kode = None  # kode kesalahan dari Meta (bila ada)
 
 
 def meta(metode, jalur, **kw):
@@ -301,7 +302,9 @@ def meta(metode, jalur, **kw):
             pesan += " → Kunci akses kedaluwarsa atau salah. Buka menu Koneksi dan sambungkan ulang."
         elif e.get("code") in (10, 200):
             pesan += " → Izin belum diberikan. Ulangi pembuatan kunci akses dan centang semua izin."
-        raise GagalMeta(pesan)
+        salah = GagalMeta(pesan)
+        salah.kode = e.get("code")
+        raise salah
     return j
 
 
@@ -615,8 +618,8 @@ def terbitkan(pid):
                 except GagalMeta as e:
                     hasil.append(f"Instagram gagal: {e}")
     status = "terkirim" if ok == target else ("sebagian" if ok else "gagal")
-    c.execute("update posting set status=?, hasil=?, fb_id=?, ig_id=? where id=?",
-              (status, "\n".join(hasil), fb_id, ig_id, pid))
+    c.execute("update posting set status=?, hasil=?, fb_id=?, ig_id=?, tayang=? where id=?",
+              (status, "\n".join(hasil), fb_id, ig_id, sekarang(), pid))
     c.commit()
     c.close()
     return status, " · ".join(hasil)
@@ -710,7 +713,7 @@ def galeri():
             flash(f"{n} foto ditambahkan ke galeri.", "ok")
         return redirect(url_for("galeri"))
     fotos = db().execute("select * from foto order by id desc").fetchall()
-    return render_template("galeri.html", fotos=fotos, hal="galeri")
+    return render_template("galeri.html", fotos=fotos, bersih=baca_bersih(), hal="galeri")
 
 
 @app.post("/galeri/<int:fid>/hapus")
@@ -1952,11 +1955,140 @@ def _putaran_autopilot():
             log.exception("Autopilot error (%s)", b)
 
 
+# ---------------------------------------------------------------- hapus otomatis berkas yang sudah tayang
+UMUR_BERSIH = 47  # jam setelah tayang; dicek tiap jam, jadi berkas hilang paling lambat 2 hari setelah tayang
+
+
+def baca_bersih():
+    return {"aktif": True, **(toko.baca("bersih") or {})}
+
+
+def _md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for potong in iter(lambda: f.read(1 << 20), b""):
+            h.update(potong)
+    return h.hexdigest()
+
+
+def _id_json(teks):
+    try:
+        return [int(i) for i in json.loads(teks or "[]")]
+    except (ValueError, TypeError):
+        return []
+
+
+def bersihkan_brand(d):
+    """Hapus foto/video di server yang semua postingnya sudah terkirim lengkap lebih dari UMUR_BERSIH jam lalu.
+    Hanya bila berkas yang sama persis (md5) masih ada di Google Drive. Drive tidak pernah diubah.
+    Mengembalikan (jumlah foto, jumlah video)."""
+    gc = baca_google()
+    if not (gdrive.tersambung(gc) and gc.get("folder_url")):
+        return 0, 0
+    batas = (dt.datetime.now() - dt.timedelta(hours=UMUR_BERSIH)).strftime("%Y-%m-%dT%H:%M")
+    posting = d.execute("select * from posting").fetchall()
+    selesai = {p["id"] for p in posting if p["status"] == "terkirim" and (p["tayang"] or p["jadwal"]) <= batas}
+    if not selesai:
+        return 0, 0
+    kal = d.execute("select id, folder, render, video_id, posting_id from kalender").fetchall()
+    videos = d.execute("select id, file, foto, naskah from video").fetchall()
+    # pemakai: ID posting yang memakai berkas; None = dipakai sesuatu yang belum diposting (jangan dihapus)
+    foto_pakai, video_pakai = {}, {}
+    for p in posting:
+        for i in foto_posting(p):
+            foto_pakai.setdefault(i, set()).add(p["id"])
+        if p["video_id"]:
+            video_pakai.setdefault(p["video_id"], set()).add(p["id"])
+    for v in videos:
+        for i in _id_json(v["foto"]):
+            foto_pakai.setdefault(i, set()).update(video_pakai.get(v["id"]) or {None})
+    for k in kal:
+        for i in ids_render(k):
+            foto_pakai.setdefault(i, set()).add(k["posting_id"])
+        if k["video_id"]:
+            video_pakai.setdefault(k["video_id"], set()).add(k["posting_id"])
+    folder_kal = {k["posting_id"]: k["folder"] or "" for k in kal if k["posting_id"]}
+    induk, cache = gdrive.id_dari_link(gc["folder_url"]), {}
+
+    def di_drive(jenis, nama, pakai):
+        """Berkas yang sama persis masih ada di folder Drive kontennya (atau folder induk)."""
+        path = toko.jalur(jenis, nama)
+        if not path or not os.path.exists(path):
+            return False
+        tempat = [folder_kal[p] for p in pakai if p in folder_kal]
+        for sub in dict.fromkeys(tempat + [""] * bool(tempat)):
+            if sub not in cache:
+                fid = gdrive.subfolder(gc, induk, sub, buat=False)
+                cache[sub] = {f.get("md5Checksum") for f in gdrive.daftar(gc, fid)} if fid else set()
+            if _md5(path) in cache[sub]:
+                return True
+        return False
+
+    nf = nv = 0
+    for f in d.execute("select * from foto").fetchall():
+        pakai = foto_pakai.get(f["id"])
+        if not pakai or not pakai <= selesai or re.search(r"sample|contoh", f["judul"] or "", re.I):
+            continue  # belum tayang, masih dipakai konten lain, atau foto contoh untuk Render AI
+        if di_drive("foto", f["file"], pakai):
+            toko.hapus("foto", f["file"])
+            d.execute("delete from foto where id=?", (f["id"],))
+            d.commit()
+            nf += 1
+    for v in videos:
+        pakai = video_pakai.get(v["id"])
+        if not v["file"] or not pakai or not pakai <= selesai or not di_drive("video", v["file"], pakai):
+            continue
+        toko.hapus("video", v["file"])
+        if '"asli": true' in (v["naskah"] or ""):
+            d.execute("delete from video where id=?", (v["id"],))
+        else:  # naskahnya tetap disimpan, bisa dirakit ulang
+            d.execute("update video set file=null, status='naskah', pesan=? where id=?",
+                      ("Video sudah tayang dan dihapus dari server. Arsipnya ada di Google Drive.", v["id"]))
+        d.commit()
+        nv += 1
+    return nf, nv
+
+
+_bersih_terakhir = 0.0
+
+
+def bersihkan():
+    """Setiap 1 jam, untuk semua brand: hapus berkas yang sudah tayang dari server."""
+    global _bersih_terakhir
+    if dijeda() or time.time() - _bersih_terakhir < 3600:
+        return
+    _bersih_terakhir = time.time()
+    with _jalan_kunci:  # tidak bersamaan dengan Autopilot yang sedang menyiapkan foto/video
+        for b in BRANDS:
+            try:
+                toko.pakai(b)
+                if not baca_bersih()["aktif"]:
+                    continue
+                with toko.Db(b) as d:
+                    nf, nv = bersihkan_brand(d)
+                if nf or nv:
+                    log.info("[%s] Hapus otomatis: %s foto, %s video", b, nf, nv)
+                    toko.tulis("bersih", {**baca_bersih(), "waktu": sekarang(), "foto": nf, "video": nv})
+            except gdrive.GagalGoogle as e:
+                log.warning("[%s] Hapus otomatis ditunda: %s", b, e)
+            except Exception:
+                log.exception("Hapus otomatis error (%s)", b)
+
+
+@app.post("/galeri/otomatis")
+def atur_bersih():
+    aktif = bool(request.form.get("aktif"))
+    toko.tulis("bersih", {**baca_bersih(), "aktif": aktif})
+    flash("Hapus otomatis AKTIF." if aktif else "Hapus otomatis dimatikan. Foto lama tetap tersimpan.", "ok")
+    return redirect(url_for("galeri"))
+
+
 def autopilot_loop():
     """Setiap 1 menit: satu langkah Autopilot (gambar, naskah, suara, rakit, jadwal) untuk semua brand."""
     while True:
         sinkron_semua()
         jalankan_autopilot()
+        bersihkan()
         time.sleep(60)
 
 
@@ -2179,6 +2311,239 @@ def google_kembali():
     return redirect(url_for("koneksi") + "#google")
 
 
+# ---------------------------------------------------------------- laporan (statistik Facebook & Instagram)
+LAPORAN_HARI = 90
+_lapor_kunci = threading.Lock()
+_lapor_jalan = set()  # brand yang datanya sedang diambil
+
+
+def _waktu_meta(teks):
+    """'2026-12-23T04:10:00+0000' (UTC) -> waktu server '2026-12-23T11:10'."""
+    return dt.datetime.strptime(teks, "%Y-%m-%dT%H:%M:%S%z").astimezone().strftime("%Y-%m-%dT%H:%M")
+
+
+def _halaman_meta(jalur, fields, tok, waktu, batas):
+    """Semua isi daftar Meta (maks. 4 halaman) sampai lebih tua dari batas."""
+    hasil, setelah = [], None
+    for _ in range(4):
+        p = {"fields": fields, "limit": 50, "access_token": tok}
+        if setelah:
+            p["after"] = setelah
+        j = meta("GET", jalur, params=p)
+        isi = j.get("data") or []
+        hasil += [x for x in isi if x.get(waktu) and _waktu_meta(x[waktu]) >= batas]
+        pg = j.get("paging") or {}
+        setelah = (pg.get("cursors") or {}).get("after")
+        if not isi or not pg.get("next") or not setelah or _waktu_meta(isi[-1][waktu]) < batas:
+            break
+    return hasil
+
+
+def _insight(oid, metrik, tok):
+    """{metrik: angka}. Bila salah satu metrik ditolak, dicoba satu per satu. Izin/kunci bermasalah: GagalMeta."""
+    def ambil(m):
+        hasil = {}
+        for x in meta("GET", f"{oid}/insights", params={"metric": m, "access_token": tok}).get("data") or []:
+            nilai = (x.get("values") or [{}])[0].get("value")
+            if nilai is None:
+                nilai = (x.get("total_value") or {}).get("value")
+            if isinstance(nilai, (int, float)):
+                hasil[x["name"]] = int(nilai)
+        return hasil
+    try:
+        return ambil(",".join(metrik))
+    except GagalMeta as e:
+        if e.kode in (4, 10, 17, 32, 190, 200, 613) or e.kode is None:
+            raise
+    hasil = {}
+    for m in metrik:
+        try:
+            hasil.update(ambil(m))
+        except GagalMeta as e:
+            if e.kode in (4, 10, 17, 32, 190, 200, 613) or e.kode is None:
+                raise
+    return hasil
+
+
+def _jml(x, kunci):
+    s = (x.get(kunci) or {}).get("summary") or {}
+    return s.get("total_count")
+
+
+def _konten_ig(cfg, batas):
+    isi = _halaman_meta(f"{cfg['ig_id']}/media", "id,caption,media_type,media_product_type,timestamp,permalink,"
+                        "like_count,comments_count,media_url,thumbnail_url", cfg["page_token"], "timestamp", batas)
+    return [{"id": x["id"], "dari": "ig", "waktu": _waktu_meta(x["timestamp"]), "teks": (x.get("caption") or "")[:200],
+             "format": "Reel" if x.get("media_product_type") == "REELS" or x.get("media_type") == "VIDEO" else
+             "Carousel" if x.get("media_type") == "CAROUSEL_ALBUM" else "Foto",
+             "link": x.get("permalink"), "gambar": x.get("thumbnail_url") or x.get("media_url"),
+             "suka": x.get("like_count"), "komentar": x.get("comments_count")} for x in isi]
+
+
+def _konten_fb(cfg, batas):
+    dasar = "id,message,created_time,permalink_url,full_picture,shares,attachments{media_type}"
+    jalur, tok = f"{cfg['page_id']}/published_posts", cfg["page_token"]
+    try:
+        isi = _halaman_meta(jalur, dasar + ",reactions.limit(0).summary(true),comments.limit(0).summary(true)", tok,
+                            "created_time", batas)
+    except GagalMeta as e:
+        if e.kode not in (10, 200):
+            raise
+        isi = _halaman_meta(jalur, dasar, tok, "created_time", batas)  # izin baca komentar belum ada
+    hasil = []
+    for x in isi:
+        jenis = ((x.get("attachments") or {}).get("data") or [{}])[0].get("media_type")
+        if not (x.get("message") or jenis):
+            continue  # kabar otomatis Facebook (mis. ganti foto profil), bukan konten
+        hasil.append({"id": x["id"], "dari": "fb", "waktu": _waktu_meta(x["created_time"]),
+                      "teks": (x.get("message") or "")[:200],
+                      "format": "Reel" if jenis == "video" or "/reel/" in (x.get("permalink_url") or "") else
+                      "Carousel" if jenis == "album" else "Foto" if jenis == "photo" else "Lainnya",
+                      "link": x.get("permalink_url"), "gambar": x.get("full_picture"),
+                      "suka": _jml(x, "reactions"), "komentar": _jml(x, "comments"),
+                      "bagikan": (x.get("shares") or {}).get("count", 0)})
+    return hasil
+
+
+def ambil_laporan():
+    """Ambil statistik brand aktif dari Meta lalu simpan. Bagian yang gagal memakai data lama + pesan masalah."""
+    cfg, lama = baca_cfg(), toko.baca("laporan") or {}
+    if lama.get("page_id") != cfg.get("page_id"):
+        lama = {}  # Page diganti: jangan campur angka dua akun
+    tok, masalah = cfg["page_token"], []
+    batas = (dt.datetime.now() - dt.timedelta(days=LAPORAN_HARI)).strftime("%Y-%m-%dT%H:%M")
+    sebulan = (dt.datetime.now() - dt.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M")
+    dulu = {x["id"]: x for x in lama.get("isi", [])}
+    semua, ikut = [], {}
+    for dari, nama in (("fb", "Facebook"), ("ig", "Instagram")):
+        if dari == "ig" and not cfg.get("ig_id"):
+            continue
+        try:
+            j = meta("GET", cfg["page_id" if dari == "fb" else "ig_id"], params={
+                "fields": "followers_count", "access_token": tok})
+            if j.get("followers_count") is not None:
+                ikut[dari] = j["followers_count"]
+            isi = (_konten_fb if dari == "fb" else _konten_ig)(cfg, batas)
+        except GagalMeta as e:
+            masalah.append(f"{nama}: data belum bisa diambil. {e}")
+            semua += [x for x in lama.get("isi", []) if x["dari"] == dari and x["waktu"] >= batas]
+            continue
+        metrik = ["reach", "views", "saved", "shares"] if dari == "ig" else ["post_total_media_view_unique", "post_media_view"]
+        berhenti, ada = "", False
+        for x in isi:
+            sebelum = dulu.get(x["id"]) or {}
+            for kolom in ("jangkauan", "dilihat", "simpan", "bagikan"):
+                if x.get(kolom) is None:
+                    x[kolom] = sebelum.get(kolom)
+            if berhenti or (x["waktu"] < sebulan and x["jangkauan"] is not None):
+                continue  # konten lama angkanya sudah tidak banyak berubah
+            try:
+                s = _insight(x["id"], metrik, tok)
+            except GagalMeta as e:
+                berhenti = str(e) if e.kode not in (10, 200) else "izin"
+                continue
+            ada = ada or bool(s)
+            for kolom, m in (("jangkauan", metrik[0]), ("dilihat", metrik[1]), ("simpan", "saved"), ("bagikan", "shares")):
+                if m in s:
+                    x[kolom] = s[m]
+        izin = "read_insights" if dari == "fb" else "instagram_manage_insights"
+        if berhenti == "izin" or (dari == "fb" and isi and not ada and not berhenti
+                                  and all(x["jangkauan"] is None for x in isi)):
+            masalah.append(f"{nama}: angka jangkauan belum tersedia. Tambahkan izin {izin} di aplikasi Meta, lalu buat kunci "
+                           "akses baru." + (" Facebook juga hanya memberi angka ini untuk Page dengan minimal 100 suka." if dari == "fb" else ""))
+        elif berhenti:
+            masalah.append(f"{nama}: sebagian angka jangkauan belum terambil. {berhenti}")
+        semua += isi
+    riwayat = {**lama.get("riwayat", {})}
+    if ikut:
+        riwayat[hari_ini()] = {**riwayat.get(hari_ini(), {}), **ikut}
+    toko.tulis("laporan", {"waktu": sekarang(), "page_id": cfg.get("page_id"), "masalah": masalah,
+                           "isi": sorted(semua, key=lambda x: x["waktu"], reverse=True),
+                           "riwayat": dict(sorted(riwayat.items())[-400:])})
+
+
+def perbarui_laporan(b):
+    """Jalankan ambil_laporan untuk satu brand di thread ini; tidak pernah dua kali bersamaan untuk brand yang sama."""
+    with _lapor_kunci:
+        if b in _lapor_jalan:
+            return
+        _lapor_jalan.add(b)
+    try:
+        toko.pakai(b)
+        if baca_cfg().get("page_token"):
+            ambil_laporan()
+    except Exception:
+        log.exception("[%s] Laporan gagal diambil", b)
+    finally:
+        _lapor_jalan.discard(b)
+
+
+def laporan_loop():
+    """Tiap 12 jam per brand. Thread sendiri supaya tidak menahan Autopilot & pengiriman posting."""
+    while True:
+        time.sleep(300)
+        batas = (dt.datetime.now() - dt.timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M")
+        for b in BRANDS:
+            try:
+                if not dijeda() and (toko.baca("laporan", b).get("waktu") or "") < batas:
+                    perbarui_laporan(b)
+            except Exception:
+                log.exception("Laporan error (%s)", b)
+
+
+def rekap(isi):
+    """Jumlahkan per platform, per format, dan urutkan konten terbaik."""
+    def jumlah(rows):
+        h = {"jumlah": len(rows)}
+        for k in ("jangkauan", "dilihat", "suka", "komentar", "bagikan", "simpan"):
+            ada = [x[k] for x in rows if x.get(k) is not None]
+            h[k] = sum(ada) if ada else None
+        return h
+
+    def tanggapan(x):
+        return sum(x.get(k) or 0 for k in ("suka", "komentar", "bagikan", "simpan"))
+    fmt = {}
+    for x in isi:
+        fmt.setdefault(x["format"], []).append(tanggapan(x))
+    return {"total": jumlah(isi), "fb": jumlah([x for x in isi if x["dari"] == "fb"]),
+            "ig": jumlah([x for x in isi if x["dari"] == "ig"]), "isi": isi,
+            "format": sorted(({"nama": k, "jumlah": len(v), "total": sum(v), "rata": sum(v) / len(v)}
+                              for k, v in fmt.items()), key=lambda f: -f["rata"]),
+            "terbaik": sorted((x for x in isi if tanggapan(x)),
+                              key=lambda x: (tanggapan(x), x.get("jangkauan") or 0), reverse=True)[:5]}
+
+
+def _hari_laporan():
+    h = request.args.get("hari", type=int)
+    return h if h in (7, 30, 90) else 30
+
+
+@app.route("/laporan")
+def laporan():
+    hari, lap = _hari_laporan(), toko.baca("laporan") or {}
+    if lap.get("page_id") != baca_cfg().get("page_id"):
+        lap = {}
+    batas = (dt.datetime.now() - dt.timedelta(days=hari)).strftime("%Y-%m-%dT%H:%M")
+    ikut = {}
+    for k in ("fb", "ig"):
+        r = [(t, v[k]) for t, v in lap.get("riwayat", {}).items() if k in v]
+        awal = next((x for x in r if x[0] >= batas[:10]), None)
+        beda = awal and awal[0] != r[-1][0]
+        ikut[k] = {"kini": r[-1][1] if r else None, "naik": r[-1][1] - awal[1] if beda else None, "sejak": awal[0] if beda else ""}
+    return render_template("laporan.html", lap=lap, hari=hari, ikut=ikut, jalan=toko.brand() in _lapor_jalan,
+                           r=rekap([x for x in lap.get("isi", []) if x["waktu"] >= batas]), hal="laporan")
+
+
+@app.post("/laporan/perbarui")
+def laporan_perbarui():
+    if not baca_cfg().get("page_token"):
+        flash("Sambungkan dulu Facebook dan Instagram di menu Koneksi.", "b")
+    else:
+        threading.Thread(target=perbarui_laporan, args=(toko.brand(),), daemon=True).start()
+        time.sleep(0.3)  # supaya halaman berikutnya sudah menampilkan "Sedang mengambil data"
+    return redirect(url_for("laporan", hari=_hari_laporan()))
+
+
 @app.route("/segera/<nama>")
 def segera(nama):
     return render_template("segera.html", nama=nama, hal=nama)
@@ -2200,6 +2565,7 @@ if __name__ == "__main__":
     toko.pakai(BRANDS[0])
     threading.Thread(target=penjadwal, daemon=True).start()
     threading.Thread(target=autopilot_loop, daemon=True).start()
+    threading.Thread(target=laporan_loop, daemon=True).start()
     if ONLINE:
         # server: hosting/nginx yang mengatur HTTPS di depannya. Di VPS dengan nginx: MEJA_HOST=127.0.0.1
         HOST = os.environ.get("MEJA_HOST", "0.0.0.0")
