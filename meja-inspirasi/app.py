@@ -6,6 +6,7 @@ Dua cara menjalankan:
 - Online (Render + Supabase): isi MEJA_BRANDS dan MEJA_PASSWORD_<BRAND> -> satu layanan untuk semua brand,
   setiap brand login dengan akunnya sendiri. Lihat DEPLOY.md.
 """
+import hashlib
 import datetime as dt
 import hmac
 import json
@@ -615,8 +616,8 @@ def terbitkan(pid):
                 except GagalMeta as e:
                     hasil.append(f"Instagram gagal: {e}")
     status = "terkirim" if ok == target else ("sebagian" if ok else "gagal")
-    c.execute("update posting set status=?, hasil=?, fb_id=?, ig_id=? where id=?",
-              (status, "\n".join(hasil), fb_id, ig_id, pid))
+    c.execute("update posting set status=?, hasil=?, fb_id=?, ig_id=?, tayang=? where id=?",
+              (status, "\n".join(hasil), fb_id, ig_id, sekarang(), pid))
     c.commit()
     c.close()
     return status, " · ".join(hasil)
@@ -710,7 +711,7 @@ def galeri():
             flash(f"{n} foto ditambahkan ke galeri.", "ok")
         return redirect(url_for("galeri"))
     fotos = db().execute("select * from foto order by id desc").fetchall()
-    return render_template("galeri.html", fotos=fotos, hal="galeri")
+    return render_template("galeri.html", fotos=fotos, bersih=baca_bersih(), hal="galeri")
 
 
 @app.post("/galeri/<int:fid>/hapus")
@@ -1952,11 +1953,140 @@ def _putaran_autopilot():
             log.exception("Autopilot error (%s)", b)
 
 
+# ---------------------------------------------------------------- hapus otomatis berkas yang sudah tayang
+UMUR_BERSIH = 47  # jam setelah tayang; dicek tiap jam, jadi berkas hilang paling lambat 2 hari setelah tayang
+
+
+def baca_bersih():
+    return {"aktif": True, **(toko.baca("bersih") or {})}
+
+
+def _md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for potong in iter(lambda: f.read(1 << 20), b""):
+            h.update(potong)
+    return h.hexdigest()
+
+
+def _id_json(teks):
+    try:
+        return [int(i) for i in json.loads(teks or "[]")]
+    except (ValueError, TypeError):
+        return []
+
+
+def bersihkan_brand(d):
+    """Hapus foto/video di server yang semua postingnya sudah terkirim lengkap lebih dari UMUR_BERSIH jam lalu.
+    Hanya bila berkas yang sama persis (md5) masih ada di Google Drive. Drive tidak pernah diubah.
+    Mengembalikan (jumlah foto, jumlah video)."""
+    gc = baca_google()
+    if not (gdrive.tersambung(gc) and gc.get("folder_url")):
+        return 0, 0
+    batas = (dt.datetime.now() - dt.timedelta(hours=UMUR_BERSIH)).strftime("%Y-%m-%dT%H:%M")
+    posting = d.execute("select * from posting").fetchall()
+    selesai = {p["id"] for p in posting if p["status"] == "terkirim" and (p["tayang"] or p["jadwal"]) <= batas}
+    if not selesai:
+        return 0, 0
+    kal = d.execute("select id, folder, render, video_id, posting_id from kalender").fetchall()
+    videos = d.execute("select id, file, foto, naskah from video").fetchall()
+    # pemakai: ID posting yang memakai berkas; None = dipakai sesuatu yang belum diposting (jangan dihapus)
+    foto_pakai, video_pakai = {}, {}
+    for p in posting:
+        for i in foto_posting(p):
+            foto_pakai.setdefault(i, set()).add(p["id"])
+        if p["video_id"]:
+            video_pakai.setdefault(p["video_id"], set()).add(p["id"])
+    for v in videos:
+        for i in _id_json(v["foto"]):
+            foto_pakai.setdefault(i, set()).update(video_pakai.get(v["id"]) or {None})
+    for k in kal:
+        for i in ids_render(k):
+            foto_pakai.setdefault(i, set()).add(k["posting_id"])
+        if k["video_id"]:
+            video_pakai.setdefault(k["video_id"], set()).add(k["posting_id"])
+    folder_kal = {k["posting_id"]: k["folder"] or "" for k in kal if k["posting_id"]}
+    induk, cache = gdrive.id_dari_link(gc["folder_url"]), {}
+
+    def di_drive(jenis, nama, pakai):
+        """Berkas yang sama persis masih ada di folder Drive kontennya (atau folder induk)."""
+        path = toko.jalur(jenis, nama)
+        if not path or not os.path.exists(path):
+            return False
+        tempat = [folder_kal[p] for p in pakai if p in folder_kal]
+        for sub in dict.fromkeys(tempat + [""] * bool(tempat)):
+            if sub not in cache:
+                fid = gdrive.subfolder(gc, induk, sub, buat=False)
+                cache[sub] = {f.get("md5Checksum") for f in gdrive.daftar(gc, fid)} if fid else set()
+            if _md5(path) in cache[sub]:
+                return True
+        return False
+
+    nf = nv = 0
+    for f in d.execute("select * from foto").fetchall():
+        pakai = foto_pakai.get(f["id"])
+        if not pakai or not pakai <= selesai or re.search(r"sample|contoh", f["judul"] or "", re.I):
+            continue  # belum tayang, masih dipakai konten lain, atau foto contoh untuk Render AI
+        if di_drive("foto", f["file"], pakai):
+            toko.hapus("foto", f["file"])
+            d.execute("delete from foto where id=?", (f["id"],))
+            d.commit()
+            nf += 1
+    for v in videos:
+        pakai = video_pakai.get(v["id"])
+        if not v["file"] or not pakai or not pakai <= selesai or not di_drive("video", v["file"], pakai):
+            continue
+        toko.hapus("video", v["file"])
+        if '"asli": true' in (v["naskah"] or ""):
+            d.execute("delete from video where id=?", (v["id"],))
+        else:  # naskahnya tetap disimpan, bisa dirakit ulang
+            d.execute("update video set file=null, status='naskah', pesan=? where id=?",
+                      ("Video sudah tayang dan dihapus dari server. Arsipnya ada di Google Drive.", v["id"]))
+        d.commit()
+        nv += 1
+    return nf, nv
+
+
+_bersih_terakhir = 0.0
+
+
+def bersihkan():
+    """Setiap 1 jam, untuk semua brand: hapus berkas yang sudah tayang dari server."""
+    global _bersih_terakhir
+    if dijeda() or time.time() - _bersih_terakhir < 3600:
+        return
+    _bersih_terakhir = time.time()
+    with _jalan_kunci:  # tidak bersamaan dengan Autopilot yang sedang menyiapkan foto/video
+        for b in BRANDS:
+            try:
+                toko.pakai(b)
+                if not baca_bersih()["aktif"]:
+                    continue
+                with toko.Db(b) as d:
+                    nf, nv = bersihkan_brand(d)
+                if nf or nv:
+                    log.info("[%s] Hapus otomatis: %s foto, %s video", b, nf, nv)
+                    toko.tulis("bersih", {**baca_bersih(), "waktu": sekarang(), "foto": nf, "video": nv})
+            except gdrive.GagalGoogle as e:
+                log.warning("[%s] Hapus otomatis ditunda: %s", b, e)
+            except Exception:
+                log.exception("Hapus otomatis error (%s)", b)
+
+
+@app.post("/galeri/otomatis")
+def atur_bersih():
+    aktif = bool(request.form.get("aktif"))
+    toko.tulis("bersih", {**baca_bersih(), "aktif": aktif})
+    flash("Hapus otomatis AKTIF." if aktif else "Hapus otomatis dimatikan. Foto lama tetap tersimpan.", "ok")
+    return redirect(url_for("galeri"))
+
+
 def autopilot_loop():
     """Setiap 1 menit: satu langkah Autopilot (gambar, naskah, suara, rakit, jadwal) untuk semua brand."""
     while True:
         sinkron_semua()
         jalankan_autopilot()
+        bersihkan()
         time.sleep(60)
 
 

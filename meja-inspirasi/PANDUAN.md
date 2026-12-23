@@ -307,6 +307,7 @@ Menu **+ Buat posting manual**.
 Menu **Galeri foto**: tempat semua foto proyek dan hasil Render AI.
 - Unggah foto JPG/PNG/WEBP. Bisa beberapa sekaligus.
 - Foto yang sedang dipakai di posting terjadwal tidak bisa dihapus.
+- **Hapus otomatis setelah tayang**: foto dan video yang sudah terkirim lengkap dihapus dari server paling lambat 2 hari kemudian. Syaratnya, salinan yang sama persis masih ada di folder Google Drive. Postingan di Facebook/Instagram dan file di Drive tidak ikut terhapus. Foto yang Anda unggah sendiri ke Galeri, foto contoh (judul berisi *sample*/*contoh*), dan foto yang masih dipakai konten lain tidak dihapus. Bisa dimatikan lewat centang di halaman Galeri.
 - Simpan juga **foto sample batu/slab asli** di sini untuk dijadikan "foto contoh" saat Render AI.
 
 ### 4.4 Video Reels dari usulan

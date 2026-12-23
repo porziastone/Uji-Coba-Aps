@@ -4,6 +4,10 @@
   <div class="eyebrow">Galeri foto proyek</div>
   <h1>{{fotos|length}} foto</h1>
   <p class="mut">{% if online %}Foto disimpan di penyimpanan online Meja Inspirasi, terpisah untuk setiap brand.{% else %}Foto disimpan di laptop ini, di folder <b>data\foto</b> aplikasi.{% endif %}</p>
+  <form method="post" action="/galeri/otomatis">
+    <label class="chk"><input type="checkbox" name="aktif" value="1" {{'checked' if bersih.aktif}} onchange="this.form.submit()"> Hapus otomatis setelah tayang (maksimal 2 hari)</label>
+    <div class="hint">Hanya foto & video yang salinannya masih ada di Google Drive. Postingan di Facebook/Instagram dan file di Drive tidak ikut terhapus. Foto yang diunggah sendiri ke Galeri tidak dihapus.{% if bersih.waktu %}<br>Terakhir: {{bersih.waktu.replace('T',' jam ')}}, {{bersih.foto}} foto dan {{bersih.video}} video dihapus.{% endif %}</div>
+  </form>
 </div>
 <form class="card" method="post" enctype="multipart/form-data" id="frm" data-drop="#foto">
   <label class="drop" for="foto"><b>+ Upload foto proyek</b><br><span class="sm mut">Bisa pilih banyak sekaligus (JPG, PNG, WEBP)</span>

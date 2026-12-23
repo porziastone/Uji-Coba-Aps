@@ -138,7 +138,7 @@ def daftar(cfg, folder_id):
     hasil, halaman = [], None
     while True:
         p = {"q": f"'{_q(folder_id)}' in parents and trashed=false", "pageSize": 1000,
-             "fields": "nextPageToken,files(id,name,mimeType,size,webViewLink)",
+             "fields": "nextPageToken,files(id,name,mimeType,size,md5Checksum,webViewLink)",
              "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
         if halaman:
             p["pageToken"] = halaman
