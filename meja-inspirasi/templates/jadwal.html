@@ -13,10 +13,13 @@
       <div class="sm mut">{{p.jadwal.replace('T',' jam ')}}</div>
       {% if p.hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{p.hasil}}</div>{% endif %}</div>
     {% include "_status.html" %}
-    {% if p.status in ('terjadwal','gagal','sebagian') %}
+    {% if p.status == 'terputus' %}
+    <form method="post" action="/jadwal/{{p.id}}/tayang"><button class="btn">✓ Sudah tayang</button></form>
+    <form method="post" action="/jadwal/{{p.id}}/kirim" onsubmit="return confirm('Sudah dicek di Facebook & Instagram dan posting ini BELUM tayang? Bila sudah tayang, kirim ulang akan membuat posting dobel.')"><button class="btn">Kirim ulang</button></form>
+    {% elif p.status in ('terjadwal','gagal','sebagian') %}
     <form method="post" action="/jadwal/{{p.id}}/kirim"><button class="btn">{{'Kirim sekarang' if p.status=='terjadwal' else 'Coba kirim ulang'}}</button></form>
     {% endif %}
-    {% if p.status in ('terjadwal','gagal') %}
+    {% if p.status in ('terjadwal','gagal','terputus') %}
     <form method="post" action="/jadwal/{{p.id}}/batal" onsubmit="return confirm('Batalkan posting ini?')"><button class="btn b">Batalkan</button></form>
     {% endif %}
   </div>

@@ -179,8 +179,34 @@ def keluar():
 
 @app.route("/sehat")
 def sehat():
-    """Dipakai hosting untuk mengecek aplikasi hidup."""
+    """Dipakai hosting untuk mengecek aplikasi hidup. ?sibuk=1 dari server sendiri (perbarui.sh): daftar pekerjaan
+    yang sedang berjalan, supaya aplikasi tidak dimulai ulang di tengah pengiriman posting."""
+    if request.args.get("sibuk") and request.remote_addr in ("127.0.0.1", "::1"):
+        return {"ok": True, "jeda": dijeda(), "sibuk": kesibukan()}
     return {"ok": True}
+
+
+JEDA = os.path.join(DATA, ".jeda")  # dibuat perbarui.sh selama ganti versi
+
+
+def dijeda():
+    """True selama ganti versi: posting, Autopilot, dan rakit video baru tidak dimulai. Jeda yang tertinggal
+    (mis. skrip pembaruan terhenti) diabaikan setelah 30 menit supaya posting tidak tertahan selamanya."""
+    try:
+        return time.time() - os.path.getmtime(JEDA) < 1800
+    except OSError:
+        return False
+
+
+def kesibukan():
+    """Pekerjaan yang akan rusak bila aplikasi dimulai ulang sekarang."""
+    sibuk = ["Autopilot"] if _jalan_kunci.locked() else []
+    for b in BRANDS:
+        with toko.Db(b) as c:
+            n = c.execute("select count(*) from posting where status='mengirim'").fetchone()[0]
+            v = c.execute("select count(*) from video where status='merakit'").fetchone()[0]
+        sibuk += [f"{b}: {n} posting sedang dikirim"] * bool(n) + [f"{b}: {v} video sedang dirakit"] * bool(v)
+    return sibuk
 
 
 @app.route("/cron/<kunci>")
@@ -486,6 +512,12 @@ def _komentar_pertama(label, obj_id, teks, tok, izin):
                 "buat kunci akses baru, lalu sambungkan ulang. Sementara, tempel komentarnya manual.")
 
 
+def _catat_id(c, pid, kolom, nilai):
+    """Simpan ID posting Meta begitu terkirim, sebelum lanjut ke platform berikutnya."""
+    c.execute(f"update posting set {kolom}=? where id=?", (nilai, pid))
+    c.commit()
+
+
 def terbitkan(pid):
     """Kirim satu posting (brand aktif) ke FB dan/atau IG, satu foto atau carousel. Mengembalikan (status, pesan)."""
     c = toko.Db()
@@ -520,6 +552,7 @@ def terbitkan(pid):
                 if p["ke_fb"] and not fb_id:
                     try:
                         fb_id = _kirim_reel_fb(page, tok, kirim, p["cap_fb"])
+                        _catat_id(c, pid, "fb_id", fb_id)
                         hasil.append("Facebook: Reel terkirim ✓")
                         ok += 1
                         if komentar:
@@ -532,6 +565,7 @@ def terbitkan(pid):
                     else:
                         try:
                             ig_id = _kirim_reel_ig(ig, tok, kirim, p["cap_ig"] or p["cap_fb"])
+                            _catat_id(c, pid, "ig_id", ig_id)
                             hasil.append("Instagram: Reel terkirim ✓ (nyalakan label AI di aplikasi Instagram)")
                             ok += 1
                             if komentar:
@@ -560,6 +594,7 @@ def terbitkan(pid):
         if p["ke_fb"] and not fb_id:
             try:
                 fb_id = _kirim_fb(page, tok, path_list, alts, p["cap_fb"], hasil)
+                _catat_id(c, pid, "fb_id", fb_id)
                 hasil.append(f"Facebook: terkirim{jenis} ✓")
                 ok += 1
                 if komentar:
@@ -572,6 +607,7 @@ def terbitkan(pid):
             else:
                 try:
                     ig_id = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil)
+                    _catat_id(c, pid, "ig_id", ig_id)
                     hasil.append(f"Instagram: terkirim{jenis} ✓")
                     ok += 1
                     if komentar:
@@ -594,6 +630,8 @@ _auto_kunci = threading.Lock()  # Autopilot & tombol Render tidak memesan gambar
 
 def jalankan_jadwal():
     """Kirim posting yang jadwalnya sudah tiba, untuk semua brand."""
+    if dijeda():
+        return
     for b in BRANDS:
         try:
             toko.pakai(b)
@@ -638,7 +676,7 @@ def umum():
 def ringkasan():
     d = db()
     hit = {s: d.execute("select count(*) from posting where status=?", (s,)).fetchone()[0]
-           for s in ("terjadwal", "terkirim", "gagal", "sebagian")}
+           for s in ("terjadwal", "terkirim", "gagal", "sebagian", "terputus")}
     akhir = d.execute("select p.*, f.file from posting p left join foto f on f.id=p.foto_id "
                       "order by p.id desc limit 5").fetchall()
     nfoto = d.execute("select count(*) from foto").fetchone()[0]
@@ -771,9 +809,11 @@ def jadwal():
 @app.post("/jadwal/<int:pid>/<aksi>")
 def aksi_jadwal(pid, aksi):
     d = db()
-    if aksi == "kirim":
+    if aksi == "kirim" and dijeda():
+        flash("Aplikasi sedang diperbarui. Coba kirim lagi 1–2 menit lagi.", "w")
+    elif aksi == "kirim":
         with _kunci:  # sama dengan penjadwal: hanya satu yang boleh mengambil posting ini
-            n = d.execute("update posting set status='mengirim' where id=? and status in ('terjadwal','gagal','sebagian')",
+            n = d.execute("update posting set status='mengirim' where id=? and status in ('terjadwal','gagal','sebagian','terputus')",
                           (pid,)).rowcount
             d.commit()
         if n and d.execute("select video_id from posting where id=?", (pid,)).fetchone()["video_id"]:
@@ -785,8 +825,13 @@ def aksi_jadwal(pid, aksi):
             flash(pesan, "ok" if st == "terkirim" else "b")
         else:
             flash("Posting ini sedang dikirim atau sudah terkirim. Tunggu sebentar lalu muat ulang halaman.", "w")
+    elif aksi == "tayang":  # posting terputus yang ternyata sudah tayang lengkap
+        d.execute("update posting set status='terkirim', hasil=coalesce(hasil,'') || ? where id=? and status='terputus'",
+                  ("\nDitandai sudah tayang (dicek manual).", pid))
+        d.commit()
+        flash("Ditandai sudah tayang ✓", "ok")
     elif aksi == "batal":
-        n = d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (pid,)).rowcount
+        n = d.execute("delete from posting where id=? and status in ('terjadwal','gagal','terputus')", (pid,)).rowcount
         # Autopilot menjadwalkan ulang konten kalender yang belum punya posting: tahan supaya benar-benar batal.
         ditahan = n and baca_autopilot()["aktif"] and d.execute(
             "update kalender set tahan=1, posting_id=null where posting_id=?", (pid,)).rowcount
@@ -1176,6 +1221,9 @@ def video_edit(vid):
                 flash(str(e), "b")
             return redirect(url_for("video_edit", vid=vid))
         if fm.get("aksi") == "rakit":
+            if dijeda():
+                flash("Aplikasi sedang diperbarui. Tekan Rakit video lagi 1–2 menit lagi.", "w")
+                return redirect(url_for("video_edit", vid=vid))
             if not foto:
                 flash("Pilih minimal 1 foto proyek sebagai latar video.", "b")
                 return redirect(url_for("video_edit", vid=vid))
@@ -1436,7 +1484,7 @@ def status_kalender(k):
     """Status yang ditampilkan: ikut posting bila sudah dijadwalkan, selain itu status dari CSV."""
     if k["p_status"]:
         return {"terjadwal": "Terjadwal", "mengirim": "Sedang dikirim", "terkirim": "Terkirim",
-                "sebagian": "Sebagian terkirim", "gagal": "Gagal"}.get(k["p_status"], k["p_status"])
+                "sebagian": "Sebagian terkirim", "gagal": "Gagal", "terputus": "Perlu dicek"}.get(k["p_status"], k["p_status"])
     return k["status"] or "Belum"
 
 
@@ -1480,7 +1528,7 @@ def impor_kalender(d, rows, sumber=None, hapus_hilang=True):
     if sumber and rows and hapus_hilang:
         for k in d.execute("select k.id, k.posting_id, k.jadwal, p.status from kalender k left join posting p on p.id=k.posting_id "
                            "where k.sumber=? and k.jadwal>?", (sumber, sekarang())).fetchall():
-            if k["id"] in terlihat or k["jadwal"][:7] not in bulan or k["status"] in ("mengirim", "terkirim", "sebagian"):
+            if k["id"] in terlihat or k["jadwal"][:7] not in bulan or k["status"] in ("mengirim", "terkirim", "sebagian", "terputus"):
                 continue
             if k["posting_id"]:
                 d.execute("delete from posting where id=? and status in ('terjadwal','gagal')", (k["posting_id"],))
@@ -1583,8 +1631,8 @@ def jadwalkan_konten(d, k, ids, ke_fb, ke_ig, alt="", video_id=None):
         kini = d.execute("select posting_id from kalender where id=?", (k["id"],)).fetchone()
         pid = kini["posting_id"] if kini else k["posting_id"]
         ada = pid and d.execute("select status, jadwal from posting where id=?", (pid,)).fetchone()
-        if ada and ada["status"] in ("mengirim", "terkirim"):
-            return ada["jadwal"]  # sudah tayang: jangan dibuat dua kali
+        if ada and ada["status"] in ("mengirim", "terkirim", "terputus"):
+            return ada["jadwal"]  # sudah (mungkin) tayang: jangan dibuat dua kali
         if ada:  # posting terjadwal/gagal sebelumnya diganti yang baru
             d.execute("delete from posting where id=?", (pid,))
         jadwal = k["jadwal"] if k["jadwal"] > sekarang() else sekarang()
@@ -1859,7 +1907,8 @@ def simpan_hasil_drive(d, k):
 def jalankan_autopilot():
     """Satu putaran Autopilot. Putaran lain (mis. dari tombol Simpan) menunggu, supaya konten tidak terjadwal dobel."""
     with _jalan_kunci:
-        _putaran_autopilot()
+        if not dijeda():
+            _putaran_autopilot()
 
 
 def _putaran_autopilot():
@@ -2135,11 +2184,17 @@ def segera(nama):
     return render_template("segera.html", nama=nama, hal=nama)
 
 
+TERPUTUS = ("⚠ Pengiriman terputus karena aplikasi dimulai ulang. Bisa jadi sudah tayang. Cek dulu Facebook & "
+            "Instagram: bila sudah tayang klik Sudah tayang, bila belum klik Kirim ulang.")
+
+
 if __name__ == "__main__":
     for _b in BRANDS:
         toko.siapkan_db(_b)
-        with toko.Db(_b) as c:  # posting yang terputus di tengah jalan dijadwalkan ulang
-            c.execute("update posting set status='terjadwal' where status='mengirim'")
+        with toko.Db(_b) as c:
+            # Posting yang terputus di tengah pengiriman TIDAK dikirim ulang otomatis: bisa jadi sudah tayang
+            # di Facebook/Instagram walau ID-nya belum tercatat (kirim ulang = posting dobel). Pengguna mengecek dulu.
+            c.execute("update posting set status='terputus', hasil=? where status='mengirim'", (TERPUTUS,))
             c.execute("update video set status='gagal', pesan='Aplikasi ditutup saat merakit. Tekan Rakit video lagi.' "
                       "where status='merakit'")
     toko.pakai(BRANDS[0])
