@@ -364,6 +364,39 @@ def _kirim_alt(jalur, isi, kunci, hasil, label, **kw):
         return j
 
 
+def _kirim_label_ai(jalur, isi, label_ai, kirim=None):
+    """POST ke Meta dengan label "Dibuat dengan AI" bila perlu; bila Meta menolak labelnya, kirim tanpa label supaya
+    posting tetap jalan. Hanya untuk langkah yang belum menayangkan apa pun, kecuali Meta menolak parameternya (kode 100).
+    Mengembalikan (jawaban, label terpasang)."""
+    kirim = kirim or (lambda x: meta("POST", jalur, data=x))
+    if not label_ai:
+        return kirim(dict(isi)), False
+    try:
+        return kirim({**isi, "is_ai_generated": "true"}), True
+    except GagalMeta as e:
+        if e.kode != 100:
+            raise
+        return kirim(dict(isi)), False
+
+
+def pakai_ai(c, p):
+    """True bila gambar atau suara posting ini buatan AI (berkas buatan aplikasi bernama ai_…, atau kolom Bahan menyebut AI)."""
+    ids, vo = foto_posting(p), ""
+    if p["video_id"]:
+        v = c.execute("select foto, vo, naskah from video where id=?", (p["video_id"],)).fetchone()
+        if v:
+            asli = '"asli": true' in (v["naskah"] or "")
+            ids, vo = ids + ([] if asli else _id_json(v["foto"])), v["vo"] or ""
+    if vo.startswith("ai_"):
+        return True
+    for i in ids:
+        f = c.execute("select file from foto where id=?", (i,)).fetchone()
+        if f and (f["file"] or "").startswith("ai_"):
+            return True
+    k = c.execute("select bahan from kalender where posting_id=?", (p["id"],)).fetchone()
+    return bool(k and bahan_ai(k))
+
+
 def _buka_dan_kirim(jalur, isi, kw):
     if "berkas" in kw:
         with open(kw["berkas"], "rb") as fh:
@@ -400,8 +433,10 @@ def _kirim_fb(page, tok, path_list, alts, caption, hasil):
     return meta("POST", f"{page}/feed", data={"message": caption, "access_token": tok, **lampiran})["id"]
 
 
-def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
-    """IG butuh alamat foto online: tiap foto dititipkan dulu sebagai foto tersembunyi di Page."""
+def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil, label_ai=False):
+    """IG butuh alamat foto online: tiap foto dititipkan dulu sebagai foto tersembunyi di Page.
+    Mengembalikan (id, label AI terpasang). Carousel: label hanya di wadah induk (aturan Meta)."""
+    berlabel = False
     titipan, jpgs = [], []
     try:
         wadah_anak = []
@@ -421,16 +456,19 @@ def _kirim_ig(page, ig, tok, path_list, alts, caption, hasil):
                 isi["is_carousel_item"] = "true"
             if alt:
                 isi["alt_text"] = alt
-            w = _kirim_alt(f"{ig}/media", isi, "alt_text", hasil, "Instagram")["id"]
+            j, ok_label = _kirim_label_ai(f"{ig}/media", isi, label_ai and len(path_list) == 1,
+                                          lambda x: _kirim_alt(f"{ig}/media", x, "alt_text", hasil, "Instagram"))
+            w, berlabel = j["id"], berlabel or ok_label
             _tunggu_ig(w, tok)
             wadah_anak.append(w)
         if len(wadah_anak) == 1:
             wadah = wadah_anak[0]
         else:
-            wadah = meta("POST", f"{ig}/media", data={"media_type": "CAROUSEL", "children": ",".join(wadah_anak),
-                                                     "caption": caption, "access_token": tok})["id"]
+            j, berlabel = _kirim_label_ai(f"{ig}/media", {"media_type": "CAROUSEL", "children": ",".join(wadah_anak),
+                                                          "caption": caption, "access_token": tok}, label_ai)
+            wadah = j["id"]
             _tunggu_ig(wadah, tok)
-        return meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"]
+        return meta("POST", f"{ig}/media_publish", data={"creation_id": wadah, "access_token": tok})["id"], berlabel
     finally:
         for jpg in jpgs:  # JPG sementara selalu dihapus, berhasil atau gagal
             try:
@@ -474,12 +512,13 @@ def _rupload(url, tok, path):
         raise GagalMeta(f"Meta menolak unggahan video: {e.get('message') or str(j)[:200]}")
 
 
-def _kirim_reel_fb(page, tok, path, caption):
+def _kirim_reel_fb(page, tok, path, caption, label_ai=False):
+    """Mengembalikan (id, label AI terpasang)."""
     awal = meta("POST", f"{page}/video_reels", data={"upload_phase": "start", "access_token": tok})
     vid = awal["video_id"]
     _rupload(awal.get("upload_url") or f"{RUPLOAD}/video-upload/{GRAPH.rsplit('/', 1)[-1]}/{vid}", tok, path)
-    meta("POST", f"{page}/video_reels", data={"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
-                                              "description": caption, "access_token": tok})
+    _, berlabel = _kirim_label_ai(f"{page}/video_reels", {"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+                                                          "description": caption, "access_token": tok}, label_ai)
     for _ in range(40):  # tunggu Facebook selesai memproses (maks ± 4 menit) supaya komentar pertama bisa masuk
         st = (meta("GET", vid, params={"fields": "status", "access_token": tok}).get("status") or {})
         if st.get("video_status") in ("error", "upload_failed", "expired"):
@@ -488,17 +527,18 @@ def _kirim_reel_fb(page, tok, path, caption):
         if (st.get("publishing_phase") or {}).get("status") == "complete" or st.get("video_status") == "ready":
             break
         time.sleep(6)
-    return vid
+    return vid, berlabel
 
 
-def _kirim_reel_ig(ig, tok, path, caption):
-    w = meta("POST", f"{ig}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption,
-                                          "share_to_feed": "true", "access_token": tok})
+def _kirim_reel_ig(ig, tok, path, caption, label_ai=False):
+    """Mengembalikan (id, label AI terpasang)."""
+    w, berlabel = _kirim_label_ai(f"{ig}/media", {"media_type": "REELS", "upload_type": "resumable", "caption": caption,
+                                                  "share_to_feed": "true", "access_token": tok}, label_ai)
     _rupload(w.get("uri") or f"{RUPLOAD}/ig-api-upload/{GRAPH.rsplit('/', 1)[-1]}/{w['id']}", tok, path)
     for _ in range(40):  # Instagram memproses video: cek tiap 8 detik, maks ± 5 menit
         j = meta("GET", w["id"], params={"fields": "status_code,status", "access_token": tok})
         if j.get("status_code") == "FINISHED":
-            return meta("POST", f"{ig}/media_publish", data={"creation_id": w["id"], "access_token": tok})["id"]
+            return meta("POST", f"{ig}/media_publish", data={"creation_id": w["id"], "access_token": tok})["id"], berlabel
         if j.get("status_code") in ("ERROR", "EXPIRED"):
             raise GagalMeta(f"Instagram menolak video ini ({j.get('status') or j.get('status_code')}).")
         time.sleep(8)
@@ -533,6 +573,10 @@ def terbitkan(pid):
     tok, page, ig = cfg.get("page_token"), cfg.get("page_id"), cfg.get("ig_id")
     hasil, ok, fb_id, ig_id = [], 0, p["fb_id"], p["ig_id"]
     target = int(p["ke_fb"]) + int(p["ke_ig"])
+    label_ai = pakai_ai(c, p)
+
+    def info_label(berlabel):
+        return "" if not label_ai else " + label AI" if berlabel else " (nyalakan label AI di aplikasi Instagram)"
     video = None
     if "video_id" in p.keys() and p["video_id"]:
         v = c.execute("select file from video where id=?", (p["video_id"],)).fetchone()
@@ -554,9 +598,9 @@ def terbitkan(pid):
             try:
                 if p["ke_fb"] and not fb_id:
                     try:
-                        fb_id = _kirim_reel_fb(page, tok, kirim, p["cap_fb"])
+                        fb_id, berlabel = _kirim_reel_fb(page, tok, kirim, p["cap_fb"], label_ai)
                         _catat_id(c, pid, "fb_id", fb_id)
-                        hasil.append("Facebook: Reel terkirim ✓")
+                        hasil.append("Facebook: Reel terkirim ✓" + (" + label AI" if berlabel else ""))
                         ok += 1
                         if komentar:
                             hasil.append(_komentar_pertama("Facebook", fb_id, komentar, tok, "pages_manage_engagement"))
@@ -567,9 +611,9 @@ def terbitkan(pid):
                         hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
                     else:
                         try:
-                            ig_id = _kirim_reel_ig(ig, tok, kirim, p["cap_ig"] or p["cap_fb"])
+                            ig_id, berlabel = _kirim_reel_ig(ig, tok, kirim, p["cap_ig"] or p["cap_fb"], label_ai)
                             _catat_id(c, pid, "ig_id", ig_id)
-                            hasil.append("Instagram: Reel terkirim ✓ (nyalakan label AI di aplikasi Instagram)")
+                            hasil.append("Instagram: Reel terkirim ✓" + info_label(berlabel))
                             ok += 1
                             if komentar:
                                 hasil.append(_komentar_pertama("Instagram", ig_id, komentar, tok, "instagram_manage_comments"))
@@ -609,9 +653,9 @@ def terbitkan(pid):
                 hasil.append("Instagram gagal: akun IG belum terhubung ke Page Facebook.")
             else:
                 try:
-                    ig_id = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil)
+                    ig_id, berlabel = _kirim_ig(page, ig, tok, path_list, alts, p["cap_ig"] or p["cap_fb"], hasil, label_ai)
                     _catat_id(c, pid, "ig_id", ig_id)
-                    hasil.append(f"Instagram: terkirim{jenis} ✓")
+                    hasil.append(f"Instagram: terkirim{jenis} ✓" + info_label(berlabel))
                     ok += 1
                     if komentar:
                         hasil.append(_komentar_pertama("Instagram", ig_id, komentar, tok, "instagram_manage_comments"))

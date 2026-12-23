@@ -130,7 +130,7 @@ Ringkasnya:
 Worksheet Google Sheets (sinkron otomatis) atau CSV → Kalender → (Autopilot mengerjakan sisanya, lihat 3.6) → Render AI gambar
    ├─ Feed (foto/carousel) → Unggah hasil → terjadwal otomatis
    └─ Reel → Buat Reel → Rakit video → Jadwalkan Reel → terjadwal otomatis
-→ Tayang di FB & IG (+ komentar pertama) → nyalakan label AI di Instagram
+→ Tayang di FB & IG (+ komentar pertama + label AI di Instagram)
 ```
 
 ### 3.1 Siapkan file CSV jadwal
@@ -331,7 +331,7 @@ Menu **Laporan** menampilkan hasil 7, 30, atau 90 hari terakhir dari Facebook da
 
 ## 5. Setelah konten tayang
 
-- **Label AI di Instagram.** Untuk konten dengan gambar AI, buka postingnya di aplikasi Instagram, pilih **Edit**, lalu nyalakan **Label AI** ("Dibuat dengan AI"). Label ini tidak bisa dipasang otomatis dari aplikasi.
+- **Label AI** ("Dibuat dengan AI") dipasang otomatis di Instagram dan Reel Facebook untuk konten dengan gambar atau suara buatan AI. Pesan hasil menyebut *"+ label AI"*. Kalau pesannya *"nyalakan label AI di aplikasi Instagram"*, buka postingnya, pilih **Edit**, lalu nyalakan **Label AI**. Untuk Feed dan carousel Facebook, Meta belum menyediakan label otomatis. Gambar AI buatan luar yang ditaruh di Drive hanya dikenali kalau kolom **Bahan** menyebut kata **AI**.
 - Cek **komentar pertama**. Kalau pesan hasil menyebut *"komentar pertama gagal"*, tempel komentar secara manual (lihat [bagian 7](#7-kalau-ada-masalah)).
 - Balas komentar dan DM dari aplikasi FB/IG, karena fitur Inbox belum ada.
 
@@ -388,7 +388,7 @@ Saat melapor masalah, kirim **foto layar pesan merah di bagian atas halaman**. P
 
 - **Inbox pesan** (balas DM/komentar dari aplikasi).
 - Posting otomatis ke **Threads**.
-- **Label AI** Instagram otomatis (harus dinyalakan manual di aplikasi Instagram).
+- **Label AI** otomatis untuk Feed dan carousel **Facebook** (belum disediakan Meta).
 - **Komentar pertama** otomatis baru jalan setelah izin komentar ditambahkan di aplikasi Meta.
 - Membuat **kalender sebulan otomatis dengan AI** (saat ini kalender dari CSV).
 - Menulis kembali **link hasil** ke kolom "Link Hasil" di worksheet (link hasil saat ini tampil di aplikasi).

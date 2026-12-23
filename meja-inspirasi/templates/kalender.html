@@ -64,7 +64,7 @@
         {% if k.tahan %}<div class="sm" style="color:var(--warn);font-weight:600">✋ Ditahan: tidak diproses & tidak tayang otomatis.</div>
         {% elif k.auto_pesan and ap.aktif %}<div class="sm" style="{{'color:var(--bad)' if k.auto_pesan.startswith('⚠') else 'color:var(--acc)'}};font-weight:600">🤖 {{k.auto_pesan}}</div>{% endif %}
         <div class="sm mut">{% if k.target %}Target: {{k.target}}{% endif %}{% if k.bahan %} · Bahan: {{k.bahan}}{% endif %}{% if k.nama_file %} · File: {{k.nama_file}}{% endif %}</div>
-        {% if bahan_ai(k) %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: setelah tayang, nyalakan label "Dibuat dengan AI" di aplikasi Instagram (Edit posting → Label AI).</div>{% endif %}
+        {% if bahan_ai(k) %}<div class="sm" style="color:var(--warn);margin-top:2px">Gambar AI: label "Dibuat dengan AI" dipasang otomatis di Instagram.</div>{% endif %}
         {% if k.catatan %}<div class="sm mut">Catatan: {{k.catatan}}</div>{% endif %}
         {% if k.p_hasil %}<div class="sm" style="white-space:pre-line;margin-top:4px">{{k.p_hasil}}</div>{% endif %}
 
